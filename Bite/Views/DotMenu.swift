@@ -41,10 +41,8 @@ struct DotMenu: View {
     @ViewBuilder
     private var button: some View {
         if UIDevice.current.userInterfaceIdiom == .pad {
-            // Recording, a waveform lighting bar by bar: the bar button can't draw the bars that
-            // go with the voice (see `RecordingWave`).
             SystemBarButton(symbol: "ellipsis", title: "More", edge: .trailing, tint: UIColor(DotPalette.colors[dot].color),
-                            liveSymbol: showsRecording ? "waveform" : nil, menu: { menuElements() })
+                            isRecording: showsRecording, menu: { menuElements() })
                 .frame(width: DotSwitcher.height, height: DotSwitcher.height)
         } else {
             let isEmpty = store.isEmpty[dot]
@@ -113,7 +111,7 @@ struct DotMenu: View {
                 .task(id: showsRecording) {
                     if showsRecording {
                         showsWave = true
-                    } else if (try? await Task.sleep(for: .seconds(0.5))) != nil {
+                    } else if (try? await Task.sleep(for: .seconds(RecordingWave.drawingBack))) != nil {
                         showsWave = false
                     }
                 }

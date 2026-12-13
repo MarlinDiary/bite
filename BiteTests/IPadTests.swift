@@ -381,4 +381,41 @@ struct IPadTests {
         #expect(panel.lit.isEmpty)
         editor.window.isHidden = true
     }
+
+    /// While Bite records, the "…" button's dots draw out into bars that go with the voice, as a
+    /// phone's do, each frame the system's button's image. The bars start from the dots as the
+    /// button draws them, nothing shifting as the one takes over from the other (user, 2026-11-14).
+    /// Only on an iPad: a phone's toolbar draws the symbol otherwise, even told it's an iPad's.
+    @Test(.enabled { await MainActor.run { UIDevice.current.userInterfaceIdiom == .pad } })
+    func theBarsStartFromTheButtonsOwnDots() throws {
+        let window = window(isPad: true)
+        window.backgroundColor = .white
+        let button = SystemBarButtonView(symbol: "ellipsis", title: "More", edge: .trailing,
+                                         coordinator: SystemBarButton.Coordinator(action: nil, menu: { [] }))
+        button.item.tintColor = .black
+        button.frame = CGRect(x: 100, y: 100, width: DotSwitcher.height, height: DotSwitcher.height)
+        window.addSubview(button)
+        EditorHarness.show(window)
+        func pixels(showing image: UIImage?) throws -> [UInt8] {
+            button.item.image = image
+            // The toolbar draws its button a moment later.
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
+            let picture = try #require(UIGraphicsImageRenderer(bounds: button.frame.insetBy(dx: -8, dy: -8)).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }.cgImage)
+            var pixels = [UInt8](repeating: 0, count: picture.width * picture.height * 4)
+            let context = try #require(CGContext(data: &pixels, width: picture.width, height: picture.height, bitsPerComponent: 8,
+                                                 bytesPerRow: picture.width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.draw(picture, in: CGRect(x: 0, y: 0, width: picture.width, height: picture.height))
+            return pixels
+        }
+        let scale = window.traitCollection.displayScale
+        let dots = try pixels(showing: button.item.image)
+        let difference = { (other: [UInt8]) in zip(dots, other).map { abs(Int($0) - Int($1)) }.max() ?? 0 }
+        // A dot a pixel along stands well apart; only their edges are drawn a little differently.
+        #expect(difference(try pixels(showing: RecordingWave.image([0, 0, 0], scale: scale))) <= 32)
+        #expect(difference(try pixels(showing: RecordingWave.image([1, 1, 1], scale: scale))) > 128)
+        window.isHidden = true
+    }
 }

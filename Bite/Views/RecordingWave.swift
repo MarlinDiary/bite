@@ -38,13 +38,118 @@ struct RecordingWave: View {
     static let below: CGFloat = 0.23
     /// How long the bars grow, the voice at its loudest.
     static let longest: CGFloat = 13
+    /// How long the bars take to draw back into dots, near enough, once recording stops, in seconds.
+    static let drawingBack = 0.5
+
+    /// The bars drawn out `drawn` of the way, as an image for an iPad's "…" button to show in place
+    /// of its ellipsis (see `SystemBarButtonView.isRecording`): the symbol's image as the button
+    /// draws it, with room above and below for the bars, which start from its dots, so the button
+    /// lines it up as it does the symbol, the dots standing where the symbol's did. The dots being
+    /// bigger than a phone's, the bars grow as much longer.
+    static func image(_ drawn: [Double], scale: CGFloat) -> UIImage? {
+        guard let ellipsis = PadEllipsis.drawn(at: scale) else { return nil }
+        let symbol = ellipsis.symbol
+        let width = ellipsis.width
+        let longest = Self.longest * ellipsis.spacing / Self.spacing
+        // Whole points, so the image lands on the screen's pixels as the symbol's did.
+        let room = ellipsis.middles.map { max(longest / 2 - $0.y, $0.y + longest / 2 - symbol.size.height) }
+            .reduce(0, max).rounded(.up)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = scale
+        let image = UIGraphicsImageRenderer(size: CGSize(width: symbol.size.width, height: symbol.size.height + room * 2),
+                                            format: format).image { _ in
+            for (middle, drawn) in zip(ellipsis.middles, drawn) {
+                let length = width + CGFloat(drawn) * (longest - width)
+                let bar = CGRect(x: middle.x - width / 2, y: room + middle.y - length / 2, width: width, height: length)
+                UIBezierPath(roundedRect: bar, cornerRadius: width / 2).fill()
+            }
+        }
+        let insets = symbol.alignmentRectInsets
+        var placed = image.withAlignmentRectInsets(UIEdgeInsets(top: insets.top + room, left: insets.left,
+                                                                bottom: insets.bottom + room, right: insets.right))
+        if let baseline = symbol.baselineOffsetFromBottom {
+            placed = placed.withBaselineOffset(fromBottom: baseline + room)
+        }
+        return placed.withRenderingMode(.alwaysTemplate)
+    }
+}
+
+/// The ellipsis as an iPad's "…" button draws it, a bar button of the system's: at the symbols'
+/// large scale (iOS 26), and at the screen's scale, which moves its dots a little from where a
+/// finer drawing has them, by up to a fifth of a point. So they're read off a drawing of it, for
+/// the bars to start from them exactly.
+@MainActor
+private struct PadEllipsis {
+    let symbol: UIImage
+    /// Each dot's middle, left to right, in the symbol's image.
+    let middles: [CGPoint]
+    /// How wide the dots are: as wide as a circle as big as one.
+    let width: CGFloat
+    /// How far apart the dots' middles are.
+    var spacing: CGFloat { (middles[2].x - middles[0].x) / 2 }
+
+    private static var last: (scale: CGFloat, ellipsis: PadEllipsis)?
+
+    static func drawn(at scale: CGFloat) -> PadEllipsis? {
+        if let last, last.scale == scale { return last.ellipsis }
+        let ellipsis = PadEllipsis(scale: scale)
+        last = ellipsis.map { (scale, $0) }
+        return ellipsis
+    }
+
+    private init?(scale: CGFloat) {
+        guard let symbol = SystemBarButtonView.image("ellipsis")?.applyingSymbolConfiguration(.init(scale: .large)) else {
+            return nil
+        }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = scale
+        guard let drawing = UIGraphicsImageRenderer(size: symbol.size, format: format).image(actions: { _ in
+            symbol.withTintColor(.black, renderingMode: .alwaysOriginal).draw(at: .zero)
+        }).cgImage else { return nil }
+        let columns = drawing.width
+        let rows = drawing.height
+        var pixels = [UInt8](repeating: 0, count: columns * rows * 4)
+        guard let context = CGContext(data: &pixels, width: columns, height: rows, bitsPerComponent: 8, bytesPerRow: columns * 4,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return nil }
+        context.draw(drawing, in: CGRect(x: 0, y: 0, width: columns, height: rows))
+        // Each dot a run of columns with something drawn in them, its middle and size by how much
+        // of each pixel it covers.
+        var dots: [(x: CGFloat, y: CGFloat, covered: CGFloat)] = []
+        var isInDot = false
+        for column in 0..<columns {
+            var x: CGFloat = 0
+            var y: CGFloat = 0
+            var covered: CGFloat = 0
+            for row in 0..<rows {
+                let alpha = CGFloat(pixels[(row * columns + column) * 4 + 3]) / 255
+                x += (CGFloat(column) + 0.5) * alpha
+                y += (CGFloat(row) + 0.5) * alpha
+                covered += alpha
+            }
+            guard covered > 0 else {
+                isInDot = false
+                continue
+            }
+            if !isInDot { dots.append((0, 0, 0)) }
+            isInDot = true
+            dots[dots.count - 1].x += x
+            dots[dots.count - 1].y += y
+            dots[dots.count - 1].covered += covered
+        }
+        guard dots.count == 3 else { return nil }
+        self.symbol = symbol
+        middles = dots.map { CGPoint(x: $0.x / $0.covered / scale, y: $0.y / $0.covered / scale) }
+        let area = dots.map(\.covered).reduce(0, +) / 3 / (scale * scale)
+        width = (4 * area / .pi).squareRoot()
+    }
 }
 
 /// How far each bar is drawn out, from one frame to the next: each follows its band of what was
 /// heard a moment before as a spring that doesn't overshoot, quick to rise and slower to fall back,
 /// as a level meter's do.
 @MainActor
-private final class WaveMotion {
+final class WaveMotion {
     /// From the dots, 0, to bars, 1.
     private var presence = 0.0
     private var presenceSpeed = 0.0

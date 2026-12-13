@@ -17,9 +17,8 @@ struct SystemBarButton: UIViewRepresentable {
     let edge: Edge
     /// The symbol's colour: the page's, as the dot bar's.
     let tint: UIColor
-    /// A symbol shown in place of its own meanwhile, its parts lighting one after another: the
-    /// "…" button's waveform while Bite records (see `VoiceInput`).
-    var liveSymbol: String?
+    /// Whether Bite is recording, for the "…" button (see `SystemBarButtonView.isRecording`).
+    var isRecording = false
     /// What a tap does, given the button to come out of. Without, the button opens `menu`.
     var action: ((UIBarButtonItem) -> Void)?
     /// The menu, made each time it opens.
@@ -33,17 +32,7 @@ struct SystemBarButton: UIViewRepresentable {
         context.coordinator.action = action
         context.coordinator.menu = menu
         view.item.tintColor = tint
-        if context.coordinator.liveSymbol != liveSymbol {
-            context.coordinator.liveSymbol = liveSymbol
-            if let image = SystemBarButtonView.image(liveSymbol ?? symbol) {
-                view.item.setSymbolImage(image, contentTransition: .replace)
-            }
-            if liveSymbol != nil {
-                view.item.addSymbolEffect(.variableColor.iterative.dimInactiveLayers.reversing)
-            } else {
-                view.item.removeAllSymbolEffects()
-            }
-        }
+        view.isRecording = isRecording
     }
 
     func makeCoordinator() -> Coordinator {
@@ -53,7 +42,6 @@ struct SystemBarButton: UIViewRepresentable {
     final class Coordinator {
         var action: ((UIBarButtonItem) -> Void)?
         var menu: (() -> [UIMenuElement])?
-        var liveSymbol: String?
 
         init(action: ((UIBarButtonItem) -> Void)?, menu: (() -> [UIMenuElement])?) {
             self.action = action
@@ -91,9 +79,29 @@ final class SystemBarButtonView: UIView {
         keepsClear ? super.safeAreaInsets : .zero
     }
 
+    /// Whether Bite is recording, for the "…" button: its dots draw out into bars that go with the
+    /// voice meanwhile, as a phone's do, and back into dots after (see `RecordingWave`). Each frame
+    /// is the button's image, so the button stays the system's, lit by the pointer, giving under a
+    /// finger with the bars in it, its menu growing out of it. The system's waveform, lighting bar
+    /// by bar, didn't go with the voice as a phone's bars do (user, 2026-11-14).
+    var isRecording = false {
+        didSet {
+            guard isRecording != oldValue else { return }
+            stopped = isRecording ? nil : CACurrentMediaTime()
+            updateWave()
+        }
+    }
+    /// The symbol, put back once the bars have drawn back into its dots.
+    private let symbolImage: UIImage?
+    private var wave: CADisplayLink?
+    private var motion = WaveMotion()
+    /// When recording stopped, the bars drawing back into dots since.
+    private var stopped: CFTimeInterval?
+
     init(symbol: String, title: String, edge: SystemBarButton.Edge, coordinator: SystemBarButton.Coordinator) {
+        symbolImage = Self.image(symbol)
         super.init(frame: .zero)
-        let image = Self.image(symbol)
+        let image = symbolImage
         if coordinator.menu != nil {
             item.image = image
             item.menu = UIMenu(children: [UIDeferredMenuElement.uncached { completion in
@@ -124,6 +132,39 @@ final class SystemBarButtonView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         toolbar.frame = bounds.insetBy(dx: -Self.toolbarInset, dy: 0)
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        updateWave()
+    }
+
+    /// Draws the bars a frame at a time while they show, in a window.
+    private func updateWave() {
+        let shows = window != nil && (isRecording || stopped != nil)
+        if shows, wave == nil {
+            let link = CADisplayLink(target: self, selector: #selector(drawWave))
+            // As often as a phone's are drawn.
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+            link.add(to: .main, forMode: .common)
+            wave = link
+        } else if !shows, let wave {
+            wave.invalidate()
+            self.wave = nil
+        }
+    }
+
+    @objc private func drawWave() {
+        if let stopped, CACurrentMediaTime() - stopped > RecordingWave.drawingBack {
+            // Drawn back into dots: the symbol's own again.
+            self.stopped = nil
+            motion = WaveMotion()
+            item.image = symbolImage
+            updateWave()
+            return
+        }
+        let drawn = motion.drawn(at: Date(), isOn: isRecording, isCalm: UIAccessibility.isReduceMotionEnabled)
+        item.image = RecordingWave.image(drawn, scale: traitCollection.displayScale)
     }
 
     /// The button's round, as big as this view, in `view`'s space: where the toolbar has put it.

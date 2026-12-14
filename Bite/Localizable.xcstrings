@@ -281,6 +281,34 @@
         }
       }
     },
+    "Bite records up to an hour a day. You can record again %@." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Biteで録音できるのは1日1時間までです。%@にまた録音できます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bite는 하루에 1시간까지 녹음할 수 있습니다. %@ 다시 녹음할 수 있습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bite 每天最多录一小时，%@可以再录。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bite 每天最多錄一小時，%@可以再錄。"
+          }
+        }
+      }
+    },
     "Blue" : {
       "localizations" : {
         "ja" : {
@@ -725,6 +753,34 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "拷貝純文字"
+          }
+        }
+      }
+    },
+    "Daily Limit Reached" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1日の上限に達しました"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "일일 한도에 도달함"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已达每日上限"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已達每日上限"
           }
         }
       }

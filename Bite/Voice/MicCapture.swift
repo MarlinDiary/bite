@@ -7,7 +7,15 @@ nonisolated final class MicCapture: @unchecked Sendable {
         var errorDescription: String? { String(localized: "There's no microphone to record with.") }
     }
 
+    /// Where the microphone and the audio session are started and stopped, one after another:
+    /// stopping takes long enough, half a second or more, to hold the screen still on the main
+    /// thread, the "…" button's bars caught as they were (user, 2026-12-14).
+    static let queue = DispatchQueue(label: "com.chenyeni.bite.microphone", qos: .userInitiated)
+
     private let engine = AVAudioEngine()
+    /// Whether the engine's been started: one that hasn't, recording a file instead, isn't touched
+    /// to stop, which would make its input there and then.
+    private var isEngineOn = false
     private let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: true)!
     private let onAudio: @Sendable (Data) -> Void
     private var converter: AVAudioConverter?
@@ -28,7 +36,7 @@ nonisolated final class MicCapture: @unchecked Sendable {
     private var playback: Task<Void, Never>?
     #endif
 
-    /// Starts recording, the audio session active for it.
+    /// Starts recording, the audio session active for it. On `queue`.
     func start() throws {
         #if DEBUG
         if let file = Self.file {
@@ -50,25 +58,30 @@ nonisolated final class MicCapture: @unchecked Sendable {
         try installTap()
         engine.prepare()
         try engine.start()
+        isEngineOn = true
         // A headset put on or taken off changes the input, and stops the engine: the recording
         // goes on with what's there now.
         configurationObserver = NotificationCenter.default.addObserver(
-            forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
-            self?.restart()
+            forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { [weak self] _ in
+            Self.queue.async { self?.restart() }
         }
     }
 
+    /// Stops recording. On `queue`.
     func stop() {
         #if DEBUG
         playback?.cancel()
         #endif
         if let configurationObserver { NotificationCenter.default.removeObserver(configurationObserver) }
         configurationObserver = nil
+        guard isEngineOn else { return }
+        isEngineOn = false
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
     }
 
     private func restart() {
+        guard isEngineOn else { return }
         engine.inputNode.removeTap(onBus: 0)
         guard (try? installTap()) != nil else { return }
         engine.prepare()

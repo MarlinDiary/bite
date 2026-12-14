@@ -48,6 +48,7 @@ struct VoiceConsentSheet: View {
             VStack(spacing: 8) {
                 Button {
                     Preferences.allowsVoiceInput = true
+                    VoiceInput.shared.prepare()
                     onAllow()
                     dismiss()
                 } label: {

@@ -1,5 +1,15 @@
-# Bite's voice relay: hands the app short-lived Soniox keys for live transcription, and tidies
-# what was said with Claude. The real keys stay here as secrets (wrangler secret put).
+# Bite's voice relay: hands the app short-lived Soniox keys for live transcription, an hour a day
+# for each device, and tidies what was said with Claude, for requests App Attest says come from
+# Bite. The real keys stay here as secrets (wrangler secret put).
 name = "bite-voice"
 main = "src/index.ts"
 compatibility_date = "2026-10-01"
+
+# Each device's attested key and recordings (src/device.ts).
+[[durable_objects.bindings]]
+name = "DEVICES"
+class_name = "Device"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Device"]

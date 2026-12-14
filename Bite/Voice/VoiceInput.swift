@@ -38,9 +38,10 @@ final class VoiceInput {
     /// often as it does.
     @ObservationIgnored private var heard: [(time: TimeInterval, levels: [Double])] = []
 
-    /// Whether Bite has voice input: built with its relay.
+    /// Whether Bite has voice input: built with its relay, on a device that can show the relay
+    /// it's Bite (see `RelayPass`).
     var isAvailable: Bool {
-        VoiceRelay.shared != nil
+        VoiceRelay.shared != nil && RelayPass.isAvailable
     }
 
     @ObservationIgnored private weak var editor: EditorController?
@@ -48,6 +49,11 @@ final class VoiceInput {
     @ObservationIgnored private var capture: MicCapture?
     @ObservationIgnored private var session: SonioxSession?
     @ObservationIgnored private var interruptions: (any NSObjectProtocol)?
+    /// The relay's key for this recording: how long it may run of the device's hour.
+    @ObservationIgnored private var key: VoiceRelay.Key?
+    /// Seconds of audio recorded, and as many as were last noted for the relay.
+    @ObservationIgnored private var recorded = 0.0
+    @ObservationIgnored private var noted = 0.0
     /// How long the last words have, once stopped, before what's been heard is all there is.
     private static let lastWordsWait: Duration = .seconds(5)
 
@@ -68,6 +74,13 @@ final class VoiceInput {
         if case .listening = phase { stop() }
     }
 
+    /// Voice input just allowed: the key the relay knows Bite by is attested now, so the first
+    /// recording doesn't wait for Apple.
+    func prepare() {
+        guard let relay = VoiceRelay.shared else { return }
+        Task { await RelayPass.shared.prepare(relay: relay) }
+    }
+
     private func start(page: Int, in window: PageWindow) {
         // Nothing goes to Soniox or Claude till that's allowed.
         guard Preferences.allowsVoiceInput else {
@@ -75,6 +88,14 @@ final class VoiceInput {
             return
         }
         guard let relay = VoiceRelay.shared, let pager = window.pager, pager.controllers.indices.contains(page) else { return }
+        // The hour's used, as the relay said last.
+        if let renewal = VoiceAllowance.renewal {
+            guard renewal <= .now else {
+                showUsedUp(till: renewal, in: window)
+                return
+            }
+            VoiceAllowance.renewal = nil
+        }
         switch AVAudioApplication.shared.recordPermission {
         case .undetermined:
             Task {
@@ -98,15 +119,21 @@ final class VoiceInput {
             session.send(audio)
             let levels = meter.levels(of: audio)
             let time = Date.timeIntervalSinceReferenceDate
-            Task { @MainActor in self?.heard(levels, till: time) }
+            let seconds = Double(audio.count) / Self.bytesPerSecond
+            Task { @MainActor in self?.heard(levels, seconds: seconds, till: time) }
         }
         do {
-            let audio = AVAudioSession.sharedInstance()
-            try audio.setCategory(.record, mode: .default, options: [.allowBluetoothHFP])
-            try audio.setActive(true)
-            try capture.start()
+            // After the last recording's stopped, if it's still stopping.
+            try MicCapture.queue.sync {
+                let audio = AVAudioSession.sharedInstance()
+                try audio.setCategory(.record, mode: .default, options: [.allowBluetoothHFP])
+                try audio.setActive(true)
+                try capture.start()
+            }
         } catch {
-            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            MicCapture.queue.async {
+                try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            }
             show(error, in: window)
             return
         }
@@ -114,6 +141,9 @@ final class VoiceInput {
         self.window = window
         self.capture = capture
         self.session = session
+        key = nil
+        recorded = 0
+        noted = 0
         editor.beginDictation()
         phase = .listening(page: page, since: .now)
         // A call or Siri taking the microphone stops it, as a tap would.
@@ -141,19 +171,32 @@ final class VoiceInput {
     }
 
     private func stopRecording() {
-        capture?.stop()
-        capture = nil
+        let capture = capture
+        self.capture = nil
         heard = []
         if let interruptions { NotificationCenter.default.removeObserver(interruptions) }
         interruptions = nil
-        // Music stopped for it plays on.
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        // Off the main thread, as it takes a while; music stopped for it plays on.
+        MicCapture.queue.async {
+            capture?.stop()
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
     }
 
     private func listen(to session: SonioxSession, with relay: VoiceRelay) async {
         var failure: String?
+        var renewal: Date?
+        let reports = VoiceAllowance.reports
         do {
-            session.connect(key: try await relay.sonioxKey())
+            let key = try await relay.sonioxKey(reports: reports)
+            VoiceAllowance.heard(reports)
+            self.key = key
+            session.connect(key: key.apiKey)
+            stopIfUsedUp()
+        } catch let error as VoiceRelay.UsedUp {
+            VoiceAllowance.heard(reports)
+            renewal = error.renewal
+            session.cancel()
         } catch {
             failure = error.localizedDescription
             session.cancel()
@@ -174,12 +217,42 @@ final class VoiceInput {
             phase = .finishing(page: page)
             stopRecording()
         }
+        // How long it ran, for the relay to count against the device's hour.
+        if let session = key?.session {
+            VoiceAllowance.ran(session, seconds: recorded)
+            report(with: relay)
+        }
+        key = nil
         await tidy(with: relay)
         self.session = nil
         phase = .idle
-        if let failure, let window {
+        if let renewal, let window {
+            VoiceAllowance.renewal = renewal
+            showUsedUp(till: renewal, in: window)
+        } else if let failure, let window {
             show(message: failure, in: window)
         }
+    }
+
+    /// Sends the relay what it hasn't heard of how long recordings ran; what doesn't reach it goes
+    /// with the next recording's key.
+    private func report(with relay: VoiceRelay) {
+        let reports = VoiceAllowance.reports
+        guard !reports.isEmpty else { return }
+        Task {
+            guard (try? await relay.report(reports)) != nil else { return }
+            VoiceAllowance.heard(reports)
+        }
+    }
+
+    /// Stops a recording that's run all the relay gave it, the device's hour used, saying when
+    /// it's back.
+    private func stopIfUsedUp() {
+        guard case .listening = phase, let key, recorded >= Double(key.seconds) - 1 else { return }
+        let renewal = key.renewal ?? .now.addingTimeInterval(24 * 60 * 60)
+        VoiceAllowance.renewal = renewal
+        stop()
+        if let window { showUsedUp(till: renewal, in: window) }
     }
 
     /// Puts what was said, tidied, in its place. Not tidied, it stays as it was heard.
@@ -195,14 +268,25 @@ final class VoiceInput {
         editor.endDictation(replacingWith: tidied, ifStill: said)
     }
 
-    /// Levels just heard, the last of them at `time`, a fiftieth of a second apart.
-    private func heard(_ levels: [[Double]], till time: TimeInterval) {
+    /// Levels just heard, the last of them at `time`, a fiftieth of a second apart, in `seconds`
+    /// of audio.
+    private func heard(_ levels: [[Double]], seconds: Double, till time: TimeInterval) {
         guard isRecording else { return }
         for (index, block) in levels.enumerated() {
             heard.append((time - Double(levels.count - 1 - index) * VoiceMeter.blockDuration, block))
         }
         heard.removeAll { time - $0.time > 1 }
+        recorded += seconds
+        // Noted as it goes, for the relay to hear even if Bite's closed before it's stopped.
+        if let session = key?.session, recorded - noted >= 5 {
+            noted = recorded
+            VoiceAllowance.ran(session, seconds: recorded)
+        }
+        stopIfUsedUp()
     }
+
+    /// 16 kHz mono 16-bit samples, as `MicCapture` hands them on.
+    private nonisolated static let bytesPerSecond = 32000.0
 
     /// How loud each of `VoiceMeter`'s bands was at `time`, from 0 to 1, between the fiftieths of a
     /// second heard either side of it: none, nothing heard yet.
@@ -258,6 +342,18 @@ final class VoiceInput {
             guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
             UIApplication.shared.open(url)
         })
+        present(alert, in: window)
+    }
+
+    /// The device's hour of voice input is used: a minute's back at `renewal`.
+    private func showUsedUp(till renewal: Date, in window: PageWindow) {
+        let formatter = RelativeDateTimeFormatter()
+        formatter.unitsStyle = .full
+        let when = formatter.localizedString(for: max(renewal, .now.addingTimeInterval(60)), relativeTo: .now)
+        let alert = UIAlertController(title: String(localized: "Daily Limit Reached"),
+                                      message: String(localized: "Bite records up to an hour a day. You can record again \(when)."),
+                                      preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
         present(alert, in: window)
     }
 

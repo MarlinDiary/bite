@@ -1,25 +1,28 @@
 import Foundation
 
-/// Bite's voice relay (Server/voice): it hands out short-lived Soniox keys to transcribe with, and
-/// has Claude tidy what was said, so neither service's own key is ever in the app.
+/// Bite's voice relay (Server/voice): it hands out short-lived Soniox keys to transcribe with, an
+/// hour a day for each device, and has Claude tidy what was said, so neither service's own key is
+/// ever in the app. It takes only requests signed as Bite's own (see `RelayPass`).
 nonisolated struct VoiceRelay: Sendable {
     let url: URL
-    let token: String
 
     /// The relay Bite was built with, from VoiceRelay.plist: none in a build without one, which
-    /// then has no voice input. The plist holds the token the relay lets Bite in by, so it's kept
-    /// out of git; Server/voice/app-config.sh makes it.
+    /// then has no voice input. It holds only the relay's address, nothing that lets anyone in.
     static let shared: VoiceRelay? = {
         guard let file = Bundle.main.url(forResource: "VoiceRelay", withExtension: "plist"),
               let values = NSDictionary(contentsOf: file),
-              let address = values["URL"] as? String, let url = URL(string: address),
-              let token = values["Token"] as? String, !token.isEmpty else { return nil }
-        return VoiceRelay(url: url, token: token)
+              let address = values["URL"] as? String, let url = URL(string: address) else { return nil }
+        return VoiceRelay(url: url)
     }()
 
     struct Failure: LocalizedError {
         let status: Int
         var errorDescription: String? { "The voice relay answered \(status)." }
+    }
+
+    /// The device's hour of voice input is used: a minute's back at `renewal`.
+    struct UsedUp: Error {
+        let renewal: Date
     }
 
     /// A tidy that stopped before Claude finished it.
@@ -30,14 +33,60 @@ nonisolated struct VoiceRelay: Sendable {
     /// write, after a long recording, or by a failure on the way.
     static let finished: Character = "\u{4}"
 
-    /// A Soniox key for one live transcription, to be used within 5 minutes, once.
-    func sonioxKey() async throws -> String {
-        let (data, response) = try await URLSession.shared.data(for: request("v1/soniox-key", body: nil))
-        try check(response)
-        struct Key: Decodable {
-            let api_key: String
+    /// A Soniox key for one recording, to be used within 5 minutes, once. The recording may run
+    /// `seconds`, what's left of the device's hour; if it runs them all, a minute's back at
+    /// `renewal`.
+    struct Key: Sendable {
+        let apiKey: String
+        /// The recording, as the relay counts it: none for the developer's own builds.
+        let session: String?
+        let seconds: Int
+        let renewal: Date?
+    }
+
+    /// How long a recording ran, for the relay to count against the device's hour.
+    struct Report: Codable, Equatable, Sendable {
+        let session: String
+        let seconds: Double
+    }
+
+    /// A key for a recording, with `reports` on earlier ones the relay hasn't heard yet. Throws
+    /// `UsedUp` once the hour's used.
+    func sonioxKey(reports: [Report]) async throws -> Key {
+        struct Body: Encodable {
+            let time: Int
+            let reports: [Report]
         }
-        return try JSONDecoder().decode(Key.self, from: data).api_key
+        let body = try JSONEncoder().encode(Body(time: Self.now, reports: reports))
+        let (data, status) = try await RelayPass.shared.send(body, to: "v1/soniox-key", relay: self)
+        return try Self.key(from: data, status: status)
+    }
+
+    /// The key in the relay's reply, or `UsedUp`, as it said.
+    static func key(from data: Data, status: Int) throws -> Key {
+        struct Reply: Decodable {
+            let api_key: String?
+            let session: String?
+            let seconds: Int?
+            let renews_at: String?
+        }
+        let reply = try? JSONDecoder().decode(Reply.self, from: data)
+        if status == 429, let renewal = reply?.renews_at.flatMap(date) {
+            throw UsedUp(renewal: renewal)
+        }
+        guard status == 200, let reply, let apiKey = reply.api_key, let seconds = reply.seconds else { throw Failure(status: status) }
+        return Key(apiKey: apiKey, session: reply.session, seconds: seconds, renewal: reply.renews_at.flatMap(date))
+    }
+
+    /// Tells the relay how long recordings ran.
+    func report(_ reports: [Report]) async throws {
+        struct Body: Encodable {
+            let time: Int
+            let reports: [Report]
+        }
+        let body = try JSONEncoder().encode(Body(time: Self.now, reports: reports))
+        let (_, status) = try await RelayPass.shared.send(body, to: "v1/usage", relay: self)
+        guard status == 204 else { throw Failure(status: status) }
     }
 
     /// `said`, written into a page after `page`, tidied by Claude: into what one person speaking
@@ -45,13 +94,14 @@ nonisolated struct VoiceRelay: Sendable {
     /// came.
     func tidy(_ said: String, after page: String, speakers: Int) async throws -> String {
         struct Body: Encodable {
+            let time: Int
             let said: String
             let page: String
             let speakers: Int
         }
-        let body = try JSONEncoder().encode(Body(said: said, page: page, speakers: speakers))
-        let (data, response) = try await URLSession.shared.data(for: request("v1/tidy", body: body))
-        try check(response)
+        let body = try JSONEncoder().encode(Body(time: Self.now, said: said, page: page, speakers: speakers))
+        let (data, status) = try await RelayPass.shared.send(body, to: "v1/tidy", relay: self)
+        guard status == 200 else { throw Failure(status: status) }
         return try Self.whole(String(decoding: data, as: UTF8.self))
     }
 
@@ -62,19 +112,52 @@ nonisolated struct VoiceRelay: Sendable {
         return String(reply.dropLast())
     }
 
-    private func request(_ path: String, body: Data?) -> URLRequest {
+    // MARK: Attesting (see `RelayPass`)
+
+    /// A challenge from the relay to attest a key for.
+    func challenge() async throws -> Data {
+        struct Reply: Decodable {
+            let challenge: String
+        }
+        let (data, response) = try await URLSession.shared.data(for: request("v1/attest/challenge", body: Data("{}".utf8)))
+        try check(response, is: 200)
+        guard let challenge = Data(base64Encoded: try JSONDecoder().decode(Reply.self, from: data).challenge) else {
+            throw Failure(status: 200)
+        }
+        return challenge
+    }
+
+    /// Hands the relay a key attested for `challenge`, to keep.
+    func keep(key: String, attestation: Data, challenge: Data) async throws {
+        let body = try JSONEncoder().encode([
+            "key": key,
+            "attestation": attestation.base64EncodedString(),
+            "challenge": challenge.base64EncodedString(),
+        ])
+        let (_, response) = try await URLSession.shared.data(for: request("v1/attest", body: body))
+        try check(response, is: 204)
+    }
+
+    private func request(_ path: String, body: Data) -> URLRequest {
         var request = URLRequest(url: url.appending(path: path))
         request.httpMethod = "POST"
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        if let body {
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.httpBody = body
-        }
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = body
         return request
     }
 
-    private func check(_ response: URLResponse) throws {
+    private func check(_ response: URLResponse, is expected: Int) throws {
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard status == 200 else { throw Failure(status: status) }
+        guard status == expected else { throw Failure(status: status) }
+    }
+
+    /// Now, in whole seconds since 1970, as the relay checks a request was sent just now.
+    private static var now: Int {
+        Int(Date().timeIntervalSince1970)
+    }
+
+    /// A time as the relay writes them, as JavaScript's `toISOString` does.
+    static func date(_ text: String) -> Date? {
+        try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(text)
     }
 }

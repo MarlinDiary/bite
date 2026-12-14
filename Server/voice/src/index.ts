@@ -1,14 +1,11 @@
 import Anthropic from "@anthropic-ai/sdk";
-import { written } from "./written";
+import { appId, appleRoot, base64, bytes, same, Untrusted, verifyAttestation } from "./attest.ts";
+import { isChallenge, makeChallenge } from "./challenge.ts";
+import { sonioxKey } from "./device.ts";
+import type { Env } from "./env.ts";
+import { written } from "./written.ts";
 
-interface Env {
-  /** Claude, for tidying what was said. */
-  ANTHROPIC_API_KEY: string;
-  /** Soniox, for the short-lived keys the app transcribes with. */
-  SONIOX_API_KEY: string;
-  /** What Bite sends to be let in. A stopgap till App Attest. */
-  APP_TOKEN: string;
-}
+export { Device } from "./device.ts";
 
 const model = "claude-sonnet-5-5";
 
@@ -39,13 +36,25 @@ You're given the note as it was before, in <page>, and the conversation, in <sai
 - Output only the cleaned-up text that goes in place of <said>: nothing from the note before it, and no comment.`,
 } as const;
 
+/**
+ * Bite's way in: once, an attestation of a key in the device's Secure Enclave, for a challenge
+ * from here (`/v1/attest/challenge`, `/v1/attest`); then each request signed by that key, its
+ * assertion in `X-Bite-Assertion` and the key's ID in `X-Bite-Key`, over the request's body,
+ * which says when it was sent (see `Device`). A Soniox key comes for what's left of the device's
+ * hour (`/v1/soniox-key`), and the app says how long each recording ran (`/v1/usage`).
+ */
 export default {
   async fetch(request, env): Promise<Response> {
     if (request.method !== "POST") return new Response("Not found", { status: 404 });
-    if (!(await isBite(request, env))) return new Response("Unauthorized", { status: 401 });
     switch (new URL(request.url).pathname) {
+      case "/v1/attest/challenge":
+        return Response.json({ challenge: base64(await makeChallenge(env.APP_TOKEN, Date.now())) });
+      case "/v1/attest":
+        return attest(request, env);
       case "/v1/soniox-key":
-        return sonioxKey(env);
+        return mint(request, env);
+      case "/v1/usage":
+        return usage(request, env);
       case "/v1/tidy":
         return tidy(request, env);
       default:
@@ -54,45 +63,129 @@ export default {
   },
 } satisfies ExportedHandler<Env>;
 
-/** Whether the request carries Bite's token, compared in constant time. */
-async function isBite(request: Request, env: Env): Promise<boolean> {
+/** Whether the request carries the developer's token, compared in constant time (see `Env.APP_TOKEN`). */
+function isDeveloper(request: Request, env: Env): boolean {
   const header = request.headers.get("Authorization") ?? "";
   if (!header.startsWith("Bearer ") || !env.APP_TOKEN) return false;
-  const given = new TextEncoder().encode(header.slice("Bearer ".length));
-  const expected = new TextEncoder().encode(env.APP_TOKEN);
-  return given.byteLength === expected.byteLength && crypto.subtle.timingSafeEqual(given, expected);
+  return same(new TextEncoder().encode(header.slice("Bearer ".length)), new TextEncoder().encode(env.APP_TOKEN));
+}
+
+/** A request signed by a device's key: the key's ID, its assertion, and the body it signed. */
+interface Signed {
+  device: DurableObjectStub<import("./device.ts").Device>;
+  assertion: Uint8Array;
+  body: Uint8Array;
+}
+
+async function signed(request: Request, env: Env): Promise<Signed | null> {
+  const keyId = request.headers.get("X-Bite-Key") ?? "";
+  const assertion = request.headers.get("X-Bite-Assertion") ?? "";
+  try {
+    const id = bytes(keyId);
+    if (id.length !== 32 || assertion.length === 0) return null;
+    return {
+      device: env.DEVICES.get(env.DEVICES.idFromName(base64(id))),
+      assertion: bytes(assertion),
+      body: new Uint8Array(await request.arrayBuffer()),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Turned away: an unknown key is attested anew by the app, anything else isn't from Bite. */
+function refused(reason: string): Response {
+  return Response.json({ error: reason === "unknown key" ? "unknown_key" : "untrusted" }, { status: 401 });
+}
+
+/** Keeps a key the app's just attested, for a challenge from here: `key`, `attestation` and `challenge`, Base64. */
+async function attest(request: Request, env: Env): Promise<Response> {
+  const body = await request.json<{ key?: string; attestation?: string; challenge?: string }>().catch(() => null);
+  let keyId: Uint8Array, attestation: Uint8Array, made: Uint8Array;
+  try {
+    keyId = bytes(body?.key ?? "");
+    attestation = bytes(body?.attestation ?? "");
+    made = bytes(body?.challenge ?? "");
+  } catch {
+    return new Response("Unreadable", { status: 400 });
+  }
+  if (keyId.length !== 32 || !(await isChallenge(env.APP_TOKEN, made, Date.now()))) return refused("untrusted");
+  try {
+    const attested = await verifyAttestation({ attestation, challenge: made, keyId, appId, root: appleRoot, now: Date.now() });
+    const device = env.DEVICES.get(env.DEVICES.idFromName(base64(keyId)));
+    if (!(await device.keep(attested.publicKey, attested.environment))) return refused("untrusted");
+    return new Response(null, { status: 204 });
+  } catch (error) {
+    if (error instanceof Untrusted) return refused("untrusted");
+    return new Response("Unreadable", { status: 400 });
+  }
 }
 
 /**
- * A Soniox key for one live transcription: it must be used within 5 minutes, and once only, and
- * the transcription it opens runs for 5 hours at most, as long as Soniox allows.
+ * A Soniox key for a recording, for what's left of the device's hour: `api_key`, which runs out
+ * at `expires_at` unless used, the recording's `session`, the `seconds` it may run, and
+ * `renews_at`, when a minute's left again if it runs them all. Once the hour's used, 429, with
+ * `renews_at`.
  */
-async function sonioxKey(env: Env): Promise<Response> {
-  const response = await fetch("https://api.soniox.com/v1/auth/temporary-api-key", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${env.SONIOX_API_KEY}`, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      usage_type: "transcribe_websocket",
-      expires_in_seconds: 300,
-      single_use: true,
-      max_session_duration_seconds: 18000,
-    }),
+async function mint(request: Request, env: Env): Promise<Response> {
+  if (isDeveloper(request, env)) {
+    try {
+      const key = await sonioxKey(env, 18000);
+      return Response.json({ api_key: key.api_key, expires_at: key.expires_at, seconds: 18000 });
+    } catch (error) {
+      return new Response(error instanceof Error ? error.message : "Couldn't reach Soniox", { status: 502 });
+    }
+  }
+  const sent = await signed(request, env);
+  if (!sent) return refused("untrusted");
+  const minted = await sent.device.mint(sent.assertion, sent.body);
+  if ("refused" in minted) return refused(minted.refused);
+  if ("failed" in minted) return new Response(minted.failed, { status: 502 });
+  if ("usedUp" in minted) return Response.json({ renews_at: new Date(minted.usedUp).toISOString() }, { status: 429 });
+  return Response.json({
+    api_key: minted.key,
+    expires_at: minted.expires,
+    session: minted.session,
+    seconds: minted.seconds,
+    renews_at: new Date(minted.renewal).toISOString(),
   });
-  if (!response.ok) return new Response(`Soniox answered ${response.status}`, { status: 502 });
-  const { api_key, expires_at } = await response.json<{ api_key: string; expires_at: string }>();
-  return Response.json({ api_key, expires_at });
+}
+
+/** How long recordings ran: `reports`, each a `session` and its `seconds`. */
+async function usage(request: Request, env: Env): Promise<Response> {
+  if (isDeveloper(request, env)) return new Response(null, { status: 204 });
+  const sent = await signed(request, env);
+  if (!sent) return refused("untrusted");
+  const checked = await sent.device.check(sent.assertion, sent.body);
+  if ("refused" in checked) return refused(checked.refused);
+  return new Response(null, { status: 204 });
 }
 
 /**
  * What was said into a page, tidied by Claude, streamed back as plain text as it's written, marked
  * at the end once all of it is (see `written`). The request has what was said as it stands on the
- * page, `said`, the page before it, `page`, both Markdown, and how many people spoke, `speakers`.
- * Sonnet at low effort, thinking only between tools, which tidying calls none of: done 0.3 s
- * behind the fastest in a test of ten dictations, for a quarter of what Opus in fast mode costs
- * (user, 2026-11-01).
+ * page, `said`, the page before it, `page`, both Markdown, how many people spoke, `speakers`, and
+ * when it was sent, `time`, signed by the device's key as the others are. Sonnet at low effort,
+ * thinking only between tools, which tidying calls none of: done 0.3 s behind the fastest in a
+ * test of ten dictations, for a quarter of what Opus in fast mode costs (user, 2026-11-01).
  */
 async function tidy(request: Request, env: Env): Promise<Response> {
-  const body = await request.json<{ said?: string; page?: string; speakers?: number }>().catch(() => null);
+  let text: string;
+  if (isDeveloper(request, env)) {
+    text = await request.text();
+  } else {
+    const sent = await signed(request, env);
+    if (!sent) return refused("untrusted");
+    const checked = await sent.device.check(sent.assertion, sent.body);
+    if ("refused" in checked) return refused(checked.refused);
+    text = new TextDecoder().decode(sent.body);
+  }
+  let body: { said?: string; page?: string; speakers?: number } | null;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    body = null;
+  }
   const said = body?.said?.trim();
   if (!said) return new Response("Nothing to tidy", { status: 400 });
   const page = body?.page?.trim() ?? "";

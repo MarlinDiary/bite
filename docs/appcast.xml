@@ -3,22 +3,22 @@
     <channel>
         <title>Bite</title>
         <item>
-            <title>1.0.4</title>
-            <pubDate>Sun, 01 Nov 2026 12:41:56 +1300</pubDate>
-            <sparkle:version>13</sparkle:version>
-            <sparkle:shortVersionString>1.0.4</sparkle:shortVersionString>
+            <title>1.1.1</title>
+            <pubDate>Wed, 16 Dec 2026 12:57:03 +1300</pubDate>
+            <sparkle:version>16</sparkle:version>
+            <sparkle:shortVersionString>1.1.1</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
             <description><![CDATA[<!DOCTYPE html>
 <html>
 <head><meta charset="utf-8"><style>body { font: 13px -apple-system, sans-serif; margin: 12px 16px; } ul { padding-left: 18px; } li { margin: 4px 0; }</style></head>
 <body>
 <ul>
-<li>Bite 1.0.4 is for iPhone Duo. Bite for Mac is the same as 1.0.3, numbered to match the App Store.</li>
+<li>A Text Size slider in Settings makes the text on every page bigger or smaller, lists, to-dos and spacing included. While Bite is open, ⌘+, ⌘− and ⌘0 do the same.</li>
 </ul>
 </body>
 </html>
 ]]></description>
-            <enclosure url="https://github.com/MarlinDiary/bite/releases/download/v1.0.4/Bite-1.0.4-13.zip" length="6770907" type="application/octet-stream" sparkle:edSignature="OGNIYxqpQzIniZYjb1D5yj6mQh0u3upHwfQCp80H+RGWdEYohpWmlKNGsNhNYvH1Fftz5pz1LHxM7rI4QIJxBg=="/>
+            <enclosure url="https://github.com/MarlinDiary/bite/releases/download/v1.1.1/Bite-1.1.1-16.zip" length="6814277" type="application/octet-stream" sparkle:edSignature="FZcJ91ygKTe3m6KzSGYrxUvforD+mTZzNyfzzuounfi9x+Qe9lW2OxhcP9GzCPFL0fI9r/ZNbz7CrBWfg0ueCA=="/>
         </item>
     </channel>
 </rss>

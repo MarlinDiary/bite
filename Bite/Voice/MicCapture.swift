@@ -7,9 +7,10 @@ nonisolated final class MicCapture: @unchecked Sendable {
         var errorDescription: String? { String(localized: "There's no microphone to record with.") }
     }
 
-    /// Where the microphone and the audio session are started and stopped, one after another:
-    /// stopping takes long enough, half a second or more, to hold the screen still on the main
-    /// thread, the "…" button's bars caught as they were (user, 2026-12-14).
+    /// Where the microphone and the audio session are started and stopped, one after another, off
+    /// the main thread, where either held the screen still: stopping, half a second or more, the
+    /// "…" button's bars caught as they were (user, 2026-12-14), and starting, a few tenths of a
+    /// second, the "…" menu as it closed (user, 2026-12-16).
     static let queue = DispatchQueue(label: "com.chenyeni.bite.microphone", qos: .userInitiated)
 
     private let engine = AVAudioEngine()

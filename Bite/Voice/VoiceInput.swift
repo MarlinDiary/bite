@@ -54,6 +54,8 @@ final class VoiceInput {
     /// Seconds of audio recorded, and as many as were last noted for the relay.
     @ObservationIgnored private var recorded = 0.0
     @ObservationIgnored private var noted = 0.0
+    /// Why the microphone wouldn't start for this recording, if it wouldn't: said once it's over.
+    @ObservationIgnored private var microphoneFailure: String?
     /// How long the last words have, once stopped, before what's been heard is all there is.
     private static let lastWordsWait: Duration = .seconds(5)
 
@@ -122,21 +124,6 @@ final class VoiceInput {
             let seconds = Double(audio.count) / Self.bytesPerSecond
             Task { @MainActor in self?.heard(levels, seconds: seconds, till: time) }
         }
-        do {
-            // After the last recording's stopped, if it's still stopping.
-            try MicCapture.queue.sync {
-                let audio = AVAudioSession.sharedInstance()
-                try audio.setCategory(.record, mode: .default, options: [.allowBluetoothHFP])
-                try audio.setActive(true)
-                try capture.start()
-            }
-        } catch {
-            MicCapture.queue.async {
-                try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-            }
-            show(error, in: window)
-            return
-        }
         self.editor = editor
         self.window = window
         self.capture = capture
@@ -144,6 +131,21 @@ final class VoiceInput {
         key = nil
         recorded = 0
         noted = 0
+        microphoneFailure = nil
+        // On the microphone's queue, after the last recording's stopped if it's still stopping,
+        // the screen going on meanwhile: starting takes a few tenths of a second, which held the
+        // "…" menu still as it closed (user, 2026-12-16). The relay's asked for a key meanwhile.
+        MicCapture.queue.async {
+            do {
+                let audio = AVAudioSession.sharedInstance()
+                try audio.setCategory(.record, mode: .default, options: [.allowBluetoothHFP])
+                try audio.setActive(true)
+                try capture.start()
+            } catch {
+                let message = error.localizedDescription
+                Task { @MainActor in self.couldNotRecord(with: capture, because: message) }
+            }
+        }
         editor.beginDictation()
         phase = .listening(page: page, since: .now)
         // A call or Siri taking the microphone stops it, as a tap would.
@@ -155,6 +157,16 @@ final class VoiceInput {
             }
         }
         Task { await listen(to: session, with: relay) }
+    }
+
+    /// The microphone wouldn't start for `capture`'s recording: it's over there and then, saying
+    /// why once it is, unless it's been stopped meanwhile.
+    private func couldNotRecord(with capture: MicCapture, because message: String) {
+        guard capture === self.capture, case .listening(let page, _) = phase else { return }
+        microphoneFailure = message
+        phase = .finishing(page: page)
+        stopRecording()
+        session?.cancel()
     }
 
     /// Stops listening: the last words come, and then what was said is tidied.
@@ -229,7 +241,7 @@ final class VoiceInput {
         if let renewal, let window {
             VoiceAllowance.renewal = renewal
             showUsedUp(till: renewal, in: window)
-        } else if let failure, let window {
+        } else if let failure = microphoneFailure ?? failure, let window {
             show(message: failure, in: window)
         }
     }
@@ -355,10 +367,6 @@ final class VoiceInput {
                                       preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
         present(alert, in: window)
-    }
-
-    private func show(_ error: any Error, in window: PageWindow) {
-        show(message: error.localizedDescription, in: window)
     }
 
     private func show(message: String, in window: PageWindow) {

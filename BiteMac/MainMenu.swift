@@ -40,6 +40,13 @@ enum MainMenu {
             ]),
         ]))
         main.addItem(FormatMenu.make())
+        main.addItem(submenu(String(localized: "View"), [
+            item(String(localized: "Make Text Bigger"), #selector(AppDelegate.makeTextBigger(_:)), "+"),
+            // The same key without Shift, as ⌘+ is typed on most keyboards.
+            hidden(item(String(localized: "Make Text Bigger"), #selector(AppDelegate.makeTextBigger(_:)), "=")),
+            item(String(localized: "Make Text Smaller"), #selector(AppDelegate.makeTextSmaller(_:)), "-"),
+            item(String(localized: "Actual Size"), #selector(AppDelegate.makeTextActualSize(_:)), "0"),
+        ]))
         main.addItem(submenu(String(localized: "Dots"), DotPalette.colors.indices.map { dot in
             let dotItem = item(DotPalette.colors[dot].localizedName, #selector(PanelController.selectDot(_:)), "\(dot + 1)")
             dotItem.tag = dot
@@ -66,10 +73,43 @@ enum MainMenu {
         return item
     }
 
+    /// An item whose shortcut works but which doesn't show.
+    private static func hidden(_ item: NSMenuItem) -> NSMenuItem {
+        item.isHidden = true
+        item.allowsKeyEquivalentWhenHidden = true
+        return item
+    }
+
     private static func findItem(_ title: String, _ action: NSTextFinder.Action, _ key: String,
                                  _ modifiers: NSEvent.ModifierFlags = .command) -> NSMenuItem {
         let item = item(title, #selector(NSTextView.performFindPanelAction(_:)), key, modifiers)
         item.tag = action.rawValue
         return item
+    }
+}
+
+
+/// ⌘+, ⌘− and ⌘0: a page's text a step bigger or smaller, or back to its usual size, as in Stocks'
+/// View menu. Settings has the same as a slider (see `Preferences.textSize`).
+extension AppDelegate: NSMenuItemValidation {
+    @objc func makeTextBigger(_ sender: Any?) {
+        Preferences.textSize = min(Preferences.textSize + 1, TextSizes.offsets.upperBound)
+    }
+
+    @objc func makeTextSmaller(_ sender: Any?) {
+        Preferences.textSize = max(Preferences.textSize - 1, TextSizes.offsets.lowerBound)
+    }
+
+    @objc func makeTextActualSize(_ sender: Any?) {
+        Preferences.textSize = 0
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        switch menuItem.action {
+        case #selector(makeTextBigger(_:)): Preferences.textSize < TextSizes.offsets.upperBound
+        case #selector(makeTextSmaller(_:)): Preferences.textSize > TextSizes.offsets.lowerBound
+        case #selector(makeTextActualSize(_:)): Preferences.textSize != 0
+        default: true
+        }
     }
 }

@@ -70,6 +70,7 @@ struct SettingsView: View {
     @State private var checksSpelling = Preferences.checksSpelling
     @State private var panelIsGlass = Preferences.panelIsGlass
     @State private var dotGlows = Preferences.dotGlows
+    @State private var textSize = Double(Preferences.textSize)
     @State private var isConfirmingReset = false
     /// Whether the command for the `bite` tool was copied, which its button says.
     @State private var copiedCommand = false
@@ -90,6 +91,23 @@ struct SettingsView: View {
                     .tint(pageColour)
             }
             Section {
+                // As Notes' Default Text Size: a step each way per tick, ⌘+ and ⌘− the same. Its
+                // small and big A are grey, as the system's are, the slider in the page's colour.
+                Slider(value: $textSize, in: Double(TextSizes.offsets.lowerBound)...Double(TextSizes.offsets.upperBound), step: 1) {
+                    Text("Text Size")
+                } minimumValueLabel: {
+                    Text(verbatim: "A")
+                        .font(.system(size: 10))
+                        .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+                        .accessibilityHidden(true)
+                } maximumValueLabel: {
+                    Text(verbatim: "A")
+                        .font(.system(size: 17))
+                        .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+                        .accessibilityHidden(true)
+                }
+                .tint(pageColour)
+                .accessibilityValue(Text(TextSizes(step: Int(textSize.rounded())).scale, format: .percent.precision(.fractionLength(0))))
                 Toggle("Glass Panel", isOn: $panelIsGlass)
                     .tint(pageColour)
                 Toggle("Glowing Dot", isOn: $dotGlows)
@@ -151,10 +169,15 @@ struct SettingsView: View {
         .onChange(of: dotGlows) {
             Preferences.dotGlows = dotGlows
         }
-        // Spelling can be turned on and off from the Edit menu too.
+        .onChange(of: textSize) {
+            Preferences.textSize = Int(textSize.rounded())
+        }
+        // Spelling can be turned on and off from the Edit menu too, and the text size with ⌘+
+        // and ⌘−.
         .onReceive(NotificationCenter.default.publisher(for: Preferences.didChange)) { _ in
             checksSpelling = Preferences.checksSpelling
             syncsWithICloud = Preferences.syncsWithICloud
+            textSize = Double(Preferences.textSize)
         }
         .onChange(of: shortcut) {
             GlobalShortcut.shared.saved = shortcut

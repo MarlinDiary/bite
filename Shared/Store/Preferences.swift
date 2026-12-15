@@ -92,6 +92,19 @@ enum Preferences {
         set { set(newValue, forKey: allowsVoiceInputKey) }
     }
 
+    /// On a Mac, how big a page's text is, in steps up from the usual size, or down for less than
+    /// 0 (see `TextSizes.steps`): from Settings, or ⌘+ and ⌘−. A phone's and an iPad's follow
+    /// the system's text size. The usual size unless changed.
+    static var textSize: Int {
+        get { defaults.integer(forKey: textSizeKey) }
+        set {
+            guard defaults.integer(forKey: textSizeKey) != newValue else { return }
+            defaults.set(newValue, forKey: textSizeKey)
+            copy?.set(newValue, forKey: textSizeKey)
+            NotificationCenter.default.post(name: didChange, object: nil)
+        }
+    }
+
     private static let syncsWithICloudKey = "syncsWithICloud"
     private static let showsInSpotlightKey = "showsInSpotlight"
     private static let checksSpellingKey = "checksSpelling"
@@ -102,8 +115,9 @@ enum Preferences {
     private static let dotGlowsKey = "dotGlows"
     private static let opensLinksInBiteKey = "opensLinksInBite"
     private static let allowsVoiceInputKey = "allowsVoiceInput"
+    private static let textSizeKey = "textSize"
     private static let keys = [syncsWithICloudKey, showsInSpotlightKey, checksSpellingKey, panelIsGlassKey, playsHapticsKey,
-                               locksPortraitKey, keepsScreenOnKey, dotGlowsKey, opensLinksInBiteKey]
+                               locksPortraitKey, keepsScreenOnKey, dotGlowsKey, opensLinksInBiteKey, textSizeKey]
 
     private static func set(_ value: Bool, forKey key: String) {
         guard defaults.object(forKey: key) as? Bool != value else { return }

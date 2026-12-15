@@ -24,8 +24,9 @@ final class BiteTextView: UITextView {
     private var airOverText: CGFloat {
         #if !SHARE_EXTENSION
         if let window, let column = SideColumn(in: window) {
-            let title = EditorTheme(accent: .tintColor).heading1Font
-            return column.titleMiddle - title.lineHeight / 2 - SideColumn.pageTop
+            // At the page's text size: a title too tall to be centred there starts at the top.
+            let title = EditorTheme(accent: .tintColor, sizes: editor?.textSizes ?? .standard).heading1Font
+            return max(0, column.titleMiddle - title.lineHeight / 2 - SideColumn.pageTop)
         }
         #endif
         return 24
@@ -33,8 +34,8 @@ final class BiteTextView: UITextView {
     /// Room under the last line when scrolled to the end.
     private let bottomTextInset: CGFloat = 28
     /// More room under the last line while typing, so the line being written can sit a couple
-    /// of lines above the keyboard rather than pressed against it.
-    private let typingRoom: CGFloat = 44
+    /// of lines above the keyboard rather than pressed against it: lines of the page's size.
+    private var typingRoom: CGFloat { 44 * (editor?.textSizes.scale ?? 1) }
     private var needsCaretScroll = false
 
     /// How much of this view the keyboard and the format bar on top of it cover. The pager
@@ -378,6 +379,11 @@ final class BiteTextView: UITextView {
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: BiteTextView, _) in
             view.setNeedsLayout()
         }
+        // The page's text is at the system's text size, Bite's own if Control Center's Text Size
+        // set one for it, and follows it as it changes, as Notes' does.
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (view: BiteTextView, _) in
+            view.editor?.setTextSizes(TextSizes(view.traitCollection.preferredContentSizeCategory))
+        }
         updateInsets()
     }
 
@@ -613,6 +619,27 @@ final class BiteTextView: UITextView {
             placeAcrossTurn = nil
             return
         }
+        keep(place)
+    }
+
+    /// Keeps the page's place while `change` sets its text at another size, as across a turn: the
+    /// caret's line while typing with it in view, otherwise the line at the top, stays as far
+    /// below the dot bar as it was. Everything above the line is laid out again first, so it's put
+    /// where it really is, not where TextKit guesses.
+    func keepingPlace(_ change: () -> Void) {
+        let place = window != nil && bounds.height > 0 && !isTracking ? placeToKeep() : nil
+        change()
+        guard let place, let layoutManager = textLayoutManager,
+              let location = layoutManager.location(layoutManager.documentRange.location, offsetBy: place.location),
+              let above = NSTextRange(location: layoutManager.documentRange.location, end: location) else { return }
+        layoutManager.ensureLayout(for: above)
+        layoutIfNeeded()
+        keep(place)
+    }
+
+    /// Puts `place`'s line back as far below the dot bar as it was, and the caret in view of the
+    /// keys as they now stand.
+    private func keep(_ place: PlaceOnPage) {
         guard let position = position(from: beginningOfDocument, offset: place.location) else { return }
         let line = caretRect(for: position)
         guard !line.isNull, !line.isInfinite else { return }
@@ -992,6 +1019,9 @@ final class BiteTextView: UITextView {
     var codeBackgroundColor: UIColor = .clear {
         didSet { setNeedsLayout() }
     }
+    var codeCornerRadius: CGFloat = 10 {
+        didSet { setNeedsLayout() }
+    }
 
     /// The code blocks on screen. A block that runs on past the screen is drawn on a screen's
     /// height further, square there, so its rounded end never shows early.
@@ -1041,7 +1071,8 @@ final class BiteTextView: UITextView {
             let frame = block.frame.offsetBy(dx: textContainerInset.left, dy: textContainerInset.top)
             shape.isHidden = false
             shape.fillColor = color
-            shape.path = BlockLayoutFragment.roundedPath(frame, radius: 10, roundTop: block.roundTop, roundBottom: block.roundBottom)
+            shape.path = BlockLayoutFragment.roundedPath(frame, radius: codeCornerRadius, roundTop: block.roundTop,
+                                                         roundBottom: block.roundBottom)
         }
         CATransaction.commit()
     }

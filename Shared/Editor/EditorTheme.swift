@@ -88,36 +88,151 @@ nonisolated enum RunPosition: Int, Sendable {
     var isLast: Bool { self == .single || self == .last }
 }
 
+/// How big a page's text is, in a phone's points: the sizes Bite was drawn at, at the system's
+/// usual text size, and otherwise grown or shrunk with the person's text size, the system's on a
+/// phone, an iPad and Apple Vision Pro, Bite's own on a Mac (see `Preferences.textSize`). The rest
+/// of the page, the room between its lines, the marks beside them and code, grows with the body
+/// text (`scale`). Asked for by a reader who has trouble seeing (2026-12-13).
+nonisolated struct TextSizes: Equatable, Sendable {
+    var body: CGFloat = 17
+    var heading1: CGFloat = 28
+    var heading2: CGFloat = 22
+    var heading3: CGFloat = 19
+
+    /// The sizes at the usual text size.
+    static let standard = TextSizes()
+
+    /// How much bigger than at the usual size the body text is, and with it the rest of the page.
+    var scale: CGFloat { body / 17 }
+
+    /// All the sizes grown or shrunk alike, by `factor`.
+    init(scaledBy factor: CGFloat) {
+        body = 17 * factor
+        heading1 = 28 * factor
+        heading2 = 22 * factor
+        heading3 = 19 * factor
+    }
+
+    init() {}
+}
+
+#if canImport(UIKit)
+extension TextSizes {
+    /// The sizes at the system's text size `category`, each grown or shrunk as the system's own
+    /// text of its kind is, as Notes' are: the body text as body text, the headings as titles,
+    /// which at the largest sizes grow less, so a heading still has a few words to a line.
+    init(_ category: UIContentSizeCategory) {
+        guard category != .large, category != .unspecified else {
+            self = .standard
+            return
+        }
+        // As the system's own text of the kind is sized at `category` and at the usual size:
+        // `UIFontMetrics` scales by a curve of its own, a third of a point or more off them.
+        func scaled(_ size: CGFloat, as style: UIFont.TextStyle) -> CGFloat {
+            func pointSize(at category: UIContentSizeCategory) -> CGFloat {
+                UIFont.preferredFont(forTextStyle: style, compatibleWith: UITraitCollection(preferredContentSizeCategory: category)).pointSize
+            }
+            return size * pointSize(at: category) / pointSize(at: .large)
+        }
+        body = scaled(17, as: .body)
+        // Never under the body text, which at the largest sizes grows the most.
+        heading1 = max(scaled(28, as: .title1), body)
+        heading2 = max(scaled(22, as: .title2), body)
+        heading3 = max(scaled(19, as: .title3), body)
+    }
+
+    /// At the system's text size for Bite now, its own if it has one (Control Center's Text Size
+    /// can set one for Bite alone).
+    @MainActor static var current: TextSizes {
+        #if SHARE_EXTENSION
+        TextSizes(UITraitCollection.current.preferredContentSizeCategory)
+        #else
+        TextSizes(UIApplication.shared.preferredContentSizeCategory)
+        #endif
+    }
+}
+#else
+extension TextSizes {
+    /// The steps of a Mac's text size, smallest to largest, as the body text's size on a phone:
+    /// the system's own sizes on a phone, from the smallest to the second of the larger ones it
+    /// keeps for accessibility. A Mac has no text size of its own that Bite can follow; Notes
+    /// there has one in its settings too.
+    static let steps: [CGFloat] = [14, 15, 16, 17, 19, 21, 23, 28, 33]
+    /// Where the usual size is among `steps`.
+    static let standardStep = 3
+
+    /// The sizes `offset` steps up from the usual size (down for less than 0), all grown or shrunk
+    /// alike: a Mac's largest is only about twice the usual size.
+    init(step offset: Int) {
+        let step = min(max(Self.standardStep + offset, 0), Self.steps.count - 1)
+        self = step == Self.standardStep ? .standard : TextSizes(scaledBy: Self.steps[step] / 17)
+    }
+
+    /// The steps there are below and above the usual size.
+    static var offsets: ClosedRange<Int> { -standardStep...(steps.count - 1 - standardStep) }
+
+    /// At Bite's text size on this Mac now.
+    @MainActor static var current: TextSizes {
+        TextSizes(step: Preferences.textSize)
+    }
+}
+#endif
+
 /// Fonts, colours and spacing for the editor. Display attributes are always derived from the
 /// block and inline attributes through here, never stored on their own.
 nonisolated struct EditorTheme: @unchecked Sendable {
-    /// Every size here is a phone's, times this. A Mac's point is larger on screen than a phone's,
-    /// so the same text is set smaller there.
+    /// Every size here is a phone's, times this, and the text size's `scale`. A Mac's point is
+    /// larger on screen than a phone's, so the same text is set smaller there.
     #if os(macOS)
-    static let scale: CGFloat = 15.0 / 17.0
+    static let platformScale: CGFloat = 15.0 / 17.0
     #else
-    static let scale: CGFloat = 1
+    static let platformScale: CGFloat = 1
     #endif
 
     let accent: PlatformColor
-    let bodyFont = PlatformFont.systemFont(ofSize: 17 * Self.scale)
-    let heading1Font = PlatformFont.systemFont(ofSize: 28 * Self.scale, weight: .bold)
-    let heading2Font = PlatformFont.systemFont(ofSize: 22 * Self.scale, weight: .bold)
-    let heading3Font = PlatformFont.systemFont(ofSize: 19 * Self.scale, weight: .semibold)
-    let codeFont = PlatformFont.monospacedSystemFont(ofSize: 14.5 * Self.scale, weight: .regular)
-    let numberFont = PlatformFont.monospacedDigitSystemFont(ofSize: 16 * Self.scale, weight: .semibold)
+    let sizes: TextSizes
+    /// Every size on the page besides its text's is a phone's at the usual text size, times this:
+    /// the platform's own, grown or shrunk with the body text.
+    let scale: CGFloat
+    let bodyFont: PlatformFont
+    let heading1Font: PlatformFont
+    let heading2Font: PlatformFont
+    let heading3Font: PlatformFont
+    let codeFont: PlatformFont
+    let numberFont: PlatformFont
 
     /// Room between a list line's indent and its text, where the marker is drawn.
-    let markerWidth: CGFloat = 28 * Self.scale
-    let indentStep: CGFloat = 24 * Self.scale
-    let quoteIndent: CGFloat = 18 * Self.scale
-    let codeInset: CGFloat = 14 * Self.scale
-    let codePadding: CGFloat = 9 * Self.scale
+    let markerWidth: CGFloat
+    let indentStep: CGFloat
+    let quoteIndent: CGFloat
+    let codeInset: CGFloat
+    let codePadding: CGFloat
+    /// The rounding of a code block's wash.
+    let codeCornerRadius: CGFloat
+    /// The deepest list level shown further in than the one above it: `deepestIndent`, unless the
+    /// text is so big that the levels' steps would leave a deep item's text too little of the
+    /// line. They stop where the indent would pass about half a phone's width.
+    let deepestShownIndent: Int
 
-    private var scale: CGFloat { Self.scale }
-
-    init(accent: PlatformColor) {
+    init(accent: PlatformColor, sizes: TextSizes = .standard) {
         self.accent = accent
+        self.sizes = sizes
+        let platform = Self.platformScale
+        let scale = platform * sizes.scale
+        self.scale = scale
+        bodyFont = PlatformFont.systemFont(ofSize: sizes.body * platform)
+        heading1Font = PlatformFont.systemFont(ofSize: sizes.heading1 * platform, weight: .bold)
+        heading2Font = PlatformFont.systemFont(ofSize: sizes.heading2 * platform, weight: .bold)
+        heading3Font = PlatformFont.systemFont(ofSize: sizes.heading3 * platform, weight: .semibold)
+        codeFont = PlatformFont.monospacedSystemFont(ofSize: 14.5 * scale, weight: .regular)
+        numberFont = PlatformFont.monospacedDigitSystemFont(ofSize: 16 * scale, weight: .semibold)
+        markerWidth = 28 * scale
+        indentStep = 24 * scale
+        quoteIndent = 18 * scale
+        codeInset = 14 * scale
+        codePadding = 9 * scale
+        codeCornerRadius = 10 * scale
+        deepestShownIndent = min(Self.deepestIndent, max(1, Int(200 / (24 * sizes.scale))))
     }
 
     /// A deeper shade of the page's own wash, where a neutral grey looked like a dull film over
@@ -147,7 +262,7 @@ nonisolated struct EditorTheme: @unchecked Sendable {
 
     /// Where a list line's text starts, in text-container coordinates.
     func listTextX(indent: Int) -> CGFloat {
-        CGFloat(min(indent, Self.deepestIndent)) * indentStep + markerWidth
+        CGFloat(min(indent, deepestShownIndent)) * indentStep + markerWidth
     }
 
     /// A line's look, given what it is and the kind of the line above it (nil on the page's first

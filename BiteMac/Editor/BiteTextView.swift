@@ -1064,6 +1064,32 @@ final class BiteTextView: NSTextView {
         needsLayout = true
     }
 
+    /// Keeps the page's place while `change` sets its text at another size, as across a new
+    /// width: the caret's line while typing with it in view, otherwise the line at the top, is put
+    /// back where it was. A hidden page's too, for when it's shown.
+    func keepingPlace(_ change: () -> Void) {
+        let place = placeToPutBack ?? caretPlaceOnScreen() ?? placeOnScreen()
+        change()
+        if let place {
+            putBack(place)
+        }
+    }
+
+    /// The caret and how far its line's top is from the top of what shows, while typing with the
+    /// line in view (see `placeOnScreen`).
+    private func caretPlaceOnScreen() -> PlaceOnScreen? {
+        let caret = selectedRange()
+        guard window?.isKeyWindow == true, window?.firstResponder === self, caret.length == 0, isInView(caret.location),
+              let layoutManager = textLayoutManager, let scrollView = enclosingScrollView,
+              let location = layoutManager.location(layoutManager.documentRange.location, offsetBy: caret.location),
+              let fragment = layoutManager.textLayoutFragment(for: location) else { return nil }
+        let inParagraph = caret.location - layoutManager.offset(from: layoutManager.documentRange.location, to: fragment.rangeInElement.location)
+        guard let line = fragment.textLineFragments.first(where: { NSMaxRange($0.characterRange) > inParagraph })
+            ?? fragment.textLineFragments.last else { return nil }
+        let top = scrollView.contentView.bounds.minY + scrollView.contentInsets.top - textContainerOrigin.y
+        return (caret.location, fragment.layoutFragmentFrame.minY + line.typographicBounds.minY - top)
+    }
+
     private func placeOnScreen() -> PlaceOnScreen? {
         guard let layoutManager = textLayoutManager, let scrollView = enclosingScrollView else { return nil }
         let top = scrollView.contentView.bounds.minY + scrollView.contentInsets.top - textContainerOrigin.y
@@ -1134,6 +1160,9 @@ final class BiteTextView: NSTextView {
     /// Code block backgrounds, one rounded shape per block, under the text, as on the phone.
     private let codeBackgrounds = CALayer()
     var codeBackgroundColor: NSColor = .clear {
+        didSet { updateCodeBackgrounds() }
+    }
+    var codeCornerRadius: CGFloat = 10 * EditorTheme.platformScale {
         didSet { updateCodeBackgrounds() }
     }
 
@@ -1263,7 +1292,7 @@ final class BiteTextView: NSTextView {
             let frame = block.frame.offsetBy(dx: origin.x, dy: origin.y)
             shape.isHidden = false
             shape.fillColor = color
-            shape.path = BlockLayoutFragment.roundedPath(frame, radius: 10 * EditorTheme.scale, roundTop: block.roundTop,
+            shape.path = BlockLayoutFragment.roundedPath(frame, radius: codeCornerRadius, roundTop: block.roundTop,
                                                          roundBottom: block.roundBottom)
         }
         CATransaction.commit()

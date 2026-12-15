@@ -20,6 +20,11 @@ enum DebugSnapshot {
         if CommandLine.arguments.contains("-snapshotGlass") {
             Preferences.panelIsGlass = true
         }
+        // `-snapshotTextSize N`: the text N steps up from the usual size (see `TextSizes.steps`).
+        if let index = CommandLine.arguments.firstIndex(of: "-snapshotTextSize"), index + 1 < CommandLine.arguments.count,
+           let step = Int(CommandLine.arguments[index + 1]) {
+            Preferences.textSize = step
+        }
         if CommandLine.arguments.contains("-snapshotDark") {
             NSApp.appearance = NSAppearance(named: .darkAqua)
         }

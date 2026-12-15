@@ -41,7 +41,8 @@ final class EditorController: NSObject, EditorTextViewDelegate {
     lazy var openURL: (URL) -> Void = { [unowned self] url in self.open(url) }
     var loadedRevision = -1
 
-    private let theme: EditorTheme
+    /// The page's look, new when its text is set at another size (see `setTextSizes`).
+    private var theme: EditorTheme
     private let layoutDelegate: BlockLayoutDelegate
     /// The user's edit in flight, from `shouldChange(_:to:)` until `textChanged()`.
     private var pendingEdit: PendingEdit?
@@ -63,9 +64,9 @@ final class EditorController: NSObject, EditorTextViewDelegate {
     #endif
     private var string: NSString { storage.mutableString }
 
-    init(dot: Int, accent: PlatformColor) {
+    init(dot: Int, accent: PlatformColor, textSizes: TextSizes = .current) {
         self.dot = dot
-        theme = EditorTheme(accent: accent)
+        theme = EditorTheme(accent: accent, sizes: textSizes)
         layoutDelegate = BlockLayoutDelegate(theme: theme)
         super.init()
         textView.configure()
@@ -85,6 +86,13 @@ final class EditorController: NSObject, EditorTextViewDelegate {
         #endif
         textView.textLayoutManager?.delegate = layoutDelegate
         textView.codeBackgroundColor = theme.codeBackground
+        textView.codeCornerRadius = theme.codeCornerRadius
+        #if !canImport(UIKit)
+        // A Mac's text size is Bite's own, changed in Settings or with ⌘+ and ⌘−. A phone's is the
+        // system's, which its text view follows (see `BiteTextView.configure`).
+        NotificationCenter.default.addObserver(self, selector: #selector(textSizeMayHaveChanged),
+                                               name: Preferences.didChange, object: nil)
+        #endif
         // Before the text storage fixes its attributes, which stretches the edited range to whole
         // paragraphs: afterwards it no longer says where the new text is.
         NotificationCenter.default.addObserver(self, selector: #selector(storageWillProcessEditing),
@@ -2377,6 +2385,46 @@ final class EditorController: NSObject, EditorTextViewDelegate {
         isApplyingEdit = false
         textView.selectedRange = clamp(selection)
     }
+
+    // MARK: Text size
+
+    /// The sizes the page's text is set in (see `setTextSizes`).
+    var textSizes: TextSizes { theme.sizes }
+
+    /// Sizes waiting to be set while text is composed or rewritten (see `setTextSizes`).
+    private var waitingTextSizes: TextSizes?
+
+    /// Sets the page's text at `sizes`, as the person's text size changes: every line is styled
+    /// again, the page keeping its place, the caret's line while typing with it in view, or else
+    /// the line at the top, where it was on screen. Text an input method is composing, or Writing
+    /// Tools is rewriting, is left alone until that's done, the sizes waiting meanwhile.
+    func setTextSizes(_ sizes: TextSizes) {
+        waitingTextSizes = nil
+        guard sizes != theme.sizes else { return }
+        guard !isApplyingEdit, !textView.isComposing, !textView.isWritingToolsActive else {
+            waitingTextSizes = sizes
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                guard let self, let sizes = self.waitingTextSizes else { return }
+                self.setTextSizes(sizes)
+            }
+            return
+        }
+        theme = EditorTheme(accent: theme.accent, sizes: sizes)
+        layoutDelegate.theme = theme
+        displayAttributesCache.removeAll()
+        textView.codeCornerRadius = theme.codeCornerRadius
+        guard storage.length > 0 else { return }
+        textView.keepingPlace {
+            restyle(NSRange(location: 0, length: storage.length))
+        }
+        updateTypingAttributes()
+    }
+
+    #if !canImport(UIKit)
+    @objc private func textSizeMayHaveChanged() {
+        setTextSizes(.current)
+    }
+    #endif
 
     // MARK: Styling
 

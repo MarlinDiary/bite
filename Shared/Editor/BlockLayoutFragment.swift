@@ -8,7 +8,9 @@ import BiteKit
 
 /// Hands TextKit a `BlockLayoutFragment` for each line that needs a marker or a background.
 nonisolated final class BlockLayoutDelegate: NSObject, NSTextLayoutManagerDelegate {
-    let theme: EditorTheme
+    /// The page's look, new when its text is set at another size: lines laid out from then on
+    /// draw their marks at that size.
+    var theme: EditorTheme
 
     init(theme: EditorTheme) {
         self.theme = theme
@@ -70,7 +72,7 @@ nonisolated final class BlockLayoutFragment: NSTextLayoutFragment {
     var theme = EditorTheme(accent: .systemBlue)
 
     /// The marks below are drawn at a phone's size, times this (see `EditorTheme.scale`).
-    private var scale: CGFloat { EditorTheme.scale }
+    private var scale: CGFloat { theme.scale }
 
     private var containerWidth: CGFloat {
         textLayoutManager?.textContainer?.size.width ?? layoutFragmentFrame.width
@@ -220,8 +222,10 @@ nonisolated final class BlockLayoutFragment: NSTextLayoutFragment {
         context.restoreGState()
     }
 
-    /// How far a number may reach into the page margin, left of the text container.
-    private static let numberOverhang: CGFloat = 14 * EditorTheme.scale
+    /// How far a number may reach into the page margin, left of the text container: as far at
+    /// any text size, the margin being no wider for bigger text. A number that needs more room
+    /// is set smaller.
+    private static let numberOverhang: CGFloat = 14 * EditorTheme.platformScale
 
     private func drawNumber(at point: CGPoint, in context: CGContext) {
         let text = ListNumbering.label(for: ordinal, indent: block.indent, style: numberStyle)

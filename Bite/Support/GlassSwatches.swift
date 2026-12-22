@@ -27,7 +27,7 @@ struct GlassSwatches: View {
                 let ink = DotPalette.colors[page].color
                 ZStack(alignment: .topLeading) {
                     // The page's wash, as behind every page in Bite and its widgets.
-                    ink.opacity(PageTint.opacity(dark: colorScheme == .dark))
+                    DotPalette.colors[page].washColor.opacity(PageTint.opacity(dark: colorScheme == .dark))
                         .background(Color(uiColor: .systemBackground))
                     Color.clear
                         .frame(width: Self.capsule.width, height: Self.capsule.height)

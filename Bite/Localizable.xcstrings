@@ -533,6 +533,34 @@
         }
       }
     },
+    "Check that this device's date and time are right, then try again." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このデバイスの日付と時刻が正しいことを確認してから、もう一度お試しください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 기기의 날짜 및 시간이 올바른지 확인한 후 다시 시도하십시오."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请检查这台设备的日期与时间是否正确，然后再试一次。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請檢查這部裝置的日期與時間是否正確，然後再試一次。"
+          }
+        }
+      }
+    },
     "Clear" : {
       "localizations" : {
         "ja" : {
@@ -1873,6 +1901,34 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "新增視窗"
+          }
+        }
+      }
+    },
+    "Not Done" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未完了"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "미완료"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未完成"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未完成"
           }
         }
       }
@@ -3277,6 +3333,34 @@
         }
       }
     },
+    "Tick Off %@" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”を完了"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘%@’ 완료"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "勾掉“%@”"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "勾選「%@」"
+          }
+        }
+      }
+    },
     "Tick Off To-Do" : {
       "localizations" : {
         "ja" : {
@@ -3441,6 +3525,34 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "輸入 # 變成標題，輸入 [] 變成待辦事項，打出來就是成品。"
+          }
+        }
+      }
+    },
+    "Untick %@" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”を未完了に戻す"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘%@’ 완료 취소"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取消勾掉“%@”"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取消勾選「%@」"
           }
         }
       }

@@ -228,6 +228,7 @@ final class PanelPages: NSObject {
             scrollView.isHidden = index != page
         }
         background.accent = DotPalette.colors[page].platformColor
+        background.washColour = DotPalette.colors[page].washPlatformColor
         if isShown() {
             controllers[page].focus()
         }
@@ -333,6 +334,7 @@ final class PanelPages: NSObject {
             context.duration = 0.35
             context.allowsImplicitAnimation = true
             background.accent = DotPalette.colors[visible].platformColor
+            background.washColour = DotPalette.colors[visible].washPlatformColor
         }
     }
 
@@ -360,6 +362,10 @@ final class PanelPages: NSObject {
 
 final class PageBackgroundView: NSView {
     var accent: NSColor = .clear {
+        didSet { updateColors() }
+    }
+    /// The page's colour as drawn, which the page is washed with, Increase Contrast on or not.
+    var washColour: NSColor = .clear {
         didSet { updateColors() }
     }
     /// Whether the pages have the panel's rounded corners and edge. The share sheet's are its
@@ -448,7 +454,7 @@ final class PageBackgroundView: NSView {
             frost.layer?.backgroundColor = NSColor.textBackgroundColor.withAlphaComponent(PageTint.glassFrost).cgColor
             layer?.borderColor = NSColor.separatorColor.cgColor
             let opacity = isGlass ? PageTint.glassOpacity(dark: dark) : PageTint.opacity(dark: dark)
-            wash.layer?.backgroundColor = accent.withAlphaComponent(opacity).cgColor
+            wash.layer?.backgroundColor = washColour.withAlphaComponent(opacity).cgColor
         }
     }
 }

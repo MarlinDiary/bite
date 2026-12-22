@@ -17,7 +17,7 @@ struct PageWash: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        ink.color.opacity(colorScheme == .dark ? 0.09 : 0.08)
+        ink.washColor.opacity(colorScheme == .dark ? 0.09 : 0.08)
             .background(colorScheme == .dark ? Color.black : Color.white)
     }
 }

@@ -98,6 +98,10 @@ nonisolated struct TextSizes: Equatable, Sendable {
     var heading1: CGFloat = 28
     var heading2: CGFloat = 22
     var heading3: CGFloat = 19
+    /// Whether the system sets text bolder, as Bold Text, in Accessibility, asks. Its fonts come
+    /// bolder by themselves as they're made, the page's too: turned on or off while Bite was
+    /// open, the page stayed as it was, its fonts made before.
+    var isBold = false
 
     /// The sizes at the usual text size.
     static let standard = TextSizes()
@@ -145,10 +149,18 @@ extension TextSizes {
     /// can set one for Bite alone).
     @MainActor static var current: TextSizes {
         #if SHARE_EXTENSION
-        TextSizes(UITraitCollection.current.preferredContentSizeCategory)
+        var sizes = TextSizes(UITraitCollection.current.preferredContentSizeCategory)
         #else
-        TextSizes(UIApplication.shared.preferredContentSizeCategory)
+        var sizes = TextSizes(UIApplication.shared.preferredContentSizeCategory)
         #endif
+        sizes.isBold = UIAccessibility.isBoldTextEnabled
+        return sizes
+    }
+
+    /// As a view's traits have them: its text size, and Bold Text.
+    init(_ traits: UITraitCollection) {
+        self.init(traits.preferredContentSizeCategory)
+        isBold = traits.legibilityWeight == .bold
     }
 }
 #else

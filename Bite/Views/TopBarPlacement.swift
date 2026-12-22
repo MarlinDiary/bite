@@ -24,8 +24,7 @@ struct TopBarPlacement: Equatable {
         // sides, clear of its rounded corners.
         top = 16
         side = 16
-        return
-        #endif
+        #else
         if safeTop > 0 {
             top = safeTop
             side = margin
@@ -37,6 +36,7 @@ struct TopBarPlacement: Equatable {
             top = 8
             side = margin
         }
+        #endif
     }
 }
 

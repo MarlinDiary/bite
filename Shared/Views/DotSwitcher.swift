@@ -183,6 +183,8 @@ struct DotIndicator: View {
             }
         }
         .frame(width: 18 * DotSwitcher.scale, height: 18 * DotSwitcher.scale)
+        // Its colour under Smart Invert too, the page it names: Yellow turned blue.
+        .accessibilityIgnoresInvertColors()
         .allowedDynamicRange(isLit ? .high : nil)
         .transaction { $0.animation = nil }
     }

@@ -380,9 +380,9 @@ final class BiteTextView: UITextView {
             view.setNeedsLayout()
         }
         // The page's text is at the system's text size, Bite's own if Control Center's Text Size
-        // set one for it, and follows it as it changes, as Notes' does.
-        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (view: BiteTextView, _) in
-            view.editor?.setTextSizes(TextSizes(view.traitCollection.preferredContentSizeCategory))
+        // set one for it, and follows it as it changes, as Notes' does, and Bold Text too.
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self, UITraitLegibilityWeight.self]) { (view: BiteTextView, _) in
+            view.editor?.setTextSizes(TextSizes(view.traitCollection))
         }
         updateInsets()
     }
@@ -834,6 +834,13 @@ final class BiteTextView: UITextView {
     /// Whether an input method is still composing text (marked text).
     var isComposing: Bool {
         markedTextRange != nil
+    }
+
+    /// The text an input method is still composing, if any.
+    var composingRange: NSRange? {
+        markedTextRange.map {
+            NSRange(location: offset(from: beginningOfDocument, to: $0.start), length: offset(from: $0.start, to: $0.end))
+        }
     }
 
     /// Spelling is checked only if Settings says so, and never in code.
@@ -1344,7 +1351,8 @@ final class BiteTextView: UITextView {
     }
 
     /// A link's text reads as text, and a double tap goes into the page to edit it, so VoiceOver
-    /// opens the page's links from its actions.
+    /// opens the page's links from its actions. It ticks the page's to-dos off and on from them
+    /// too: their boxes are drawn, not text, and could be ticked only by a finger on them.
     override var accessibilityCustomActions: [UIAccessibilityCustomAction]? {
         get {
             let links = (editor?.links() ?? []).filter { editor?.canOpenLink(at: $0.range.location) == true }.prefix(20)
@@ -1354,7 +1362,15 @@ final class BiteTextView: UITextView {
                     return true
                 }
             }
-            return (super.accessibilityCustomActions ?? []) + opens
+            let ticks = (editor?.toDos() ?? []).map { toDo in
+                let name = toDo.isChecked ? String(localized: "Untick \(toDo.text)") : String(localized: "Tick Off \(toDo.text)")
+                return UIAccessibilityCustomAction(name: name) { [weak self] _ in
+                    guard let isChecked = self?.editor?.toggleTodo(at: toDo.location) else { return false }
+                    UIAccessibility.post(notification: .announcement, argument: isChecked ? String(localized: "Done") : String(localized: "Not Done"))
+                    return true
+                }
+            }
+            return (super.accessibilityCustomActions ?? []) + ticks + opens
         }
         set { super.accessibilityCustomActions = newValue }
     }

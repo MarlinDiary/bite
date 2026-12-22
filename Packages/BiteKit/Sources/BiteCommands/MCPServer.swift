@@ -18,6 +18,14 @@ public struct MCPServer<Access: PageAccess>: Sendable {
         ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
     }
 
+    /// The messages in what the AI app sends, a line each: ended by a line feed alone, a carriage
+    /// return before it dropped. Foundation's `lines` also breaks at U+2028, U+2029 and U+0085,
+    /// which JSON may hold unescaped in its strings, as text copied from Notes or Pages has: the
+    /// message came apart, and the request was never answered.
+    public static func messages<Bytes: AsyncSequence>(in bytes: Bytes) -> MessageLines<Bytes> where Bytes.Element == UInt8 {
+        MessageLines(bytes)
+    }
+
     /// The reply to a line from the AI app, or nil for one that needs none: a notification.
     public func reply(to line: String) async -> String? {
         guard !line.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
@@ -305,5 +313,40 @@ extension MCPServer {
                 .open(try arguments.page())
             },
         ]
+    }
+}
+
+/// The lines in a stream of bytes, split at line feeds only (see `MCPServer.messages(in:)`).
+public struct MessageLines<Base: AsyncSequence>: AsyncSequence where Base.Element == UInt8 {
+    public typealias Element = String
+
+    let base: Base
+
+    init(_ base: Base) {
+        self.base = base
+    }
+
+    public func makeAsyncIterator() -> AsyncIterator {
+        AsyncIterator(base: base.makeAsyncIterator())
+    }
+
+    public struct AsyncIterator: AsyncIteratorProtocol {
+        var base: Base.AsyncIterator
+        var isDone = false
+
+        public mutating func next() async throws -> String? {
+            guard !isDone else { return nil }
+            var line: [UInt8] = []
+            while let byte = try await base.next() {
+                if byte == 0x0A { return Self.text(line) }
+                line.append(byte)
+            }
+            isDone = true
+            return line.isEmpty ? nil : Self.text(line)
+        }
+
+        private static func text(_ line: [UInt8]) -> String {
+            String(decoding: line.last == 0x0D ? line.dropLast() : line[...], as: UTF8.self)
+        }
     }
 }

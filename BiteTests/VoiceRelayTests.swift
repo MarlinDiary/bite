@@ -42,6 +42,20 @@ struct VoiceRelayTests {
         #expect(throws: VoiceRelay.Failure.self) { try VoiceRelay.key(from: Data("{}".utf8), status: 200) }
     }
 
+    /// A key the relay doesn't know is attested anew; one it knows and turned away, as for a clock
+    /// far off, isn't, and the person is told to check the time.
+    @Test func aKeyTurnedAwayIsKeptAndTheClockBlamed() {
+        let unknown = Data(#"{"error":"unknown_key"}"#.utf8)
+        let untrusted = Data(#"{"error":"untrusted"}"#.utf8)
+        #expect(VoiceRelay.isUnknownKey(unknown))
+        #expect(!VoiceRelay.isUnknownKey(untrusted))
+        #expect(!VoiceRelay.isUnknownKey(Data("Unauthorized".utf8)))
+        #expect(throws: VoiceRelay.TurnedAway.self) { try VoiceRelay.key(from: untrusted, status: 401) }
+        #expect(throws: VoiceRelay.Failure.self) { try VoiceRelay.key(from: unknown, status: 401) }
+        #expect(VoiceRelay.failure(untrusted, status: 401) is VoiceRelay.TurnedAway)
+        #expect(VoiceRelay.failure(untrusted, status: 500) is VoiceRelay.Failure)
+    }
+
     /// How long recordings ran is kept till the relay's heard it, the latest for each.
     @Test func reportsAreKeptTillHeard() {
         let before = VoiceAllowance.reports

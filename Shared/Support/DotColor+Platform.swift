@@ -18,12 +18,24 @@ nonisolated enum PageTint {
 }
 
 nonisolated extension DotColor {
+    /// The colour, deeper with Increase Contrast on (see `contrastingLight`).
     var platformColor: PlatformColor {
-        .adaptive(light: PlatformColor(hex: light), dark: PlatformColor(hex: dark))
+        .adaptive(light: PlatformColor(hex: light), dark: PlatformColor(hex: dark),
+                  contrastingLight: PlatformColor(hex: contrastingLight), contrastingDark: PlatformColor(hex: contrastingDark))
     }
 
     var color: Color {
         Color(platform: platformColor)
+    }
+
+    /// The colour a page is washed with: always the one drawn, so the page looks the same with
+    /// Increase Contrast on, and its marks stand apart from it as they were made to.
+    var washPlatformColor: PlatformColor {
+        .adaptive(light: PlatformColor(hex: light), dark: PlatformColor(hex: dark))
+    }
+
+    var washColor: Color {
+        Color(platform: washPlatformColor)
     }
 
     /// The colour made lighter or darker by `delta` in OKLab, for light and dark appearance.

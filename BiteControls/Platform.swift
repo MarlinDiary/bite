@@ -26,13 +26,24 @@ nonisolated extension PlatformColor {
     }
 
     /// `light` in light appearance and `dark` in dark, as the widget is shown. A watch is always dark.
-    static func adaptive(light: UInt32, dark: UInt32) -> PlatformColor {
+    /// With Increase Contrast on, the contrasting ones, if any.
+    static func adaptive(light: UInt32, dark: UInt32, contrastingLight: UInt32? = nil, contrastingDark: UInt32? = nil) -> PlatformColor {
         #if os(watchOS)
         UIColor(hex: dark)
         #elseif canImport(UIKit)
-        UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: dark) : UIColor(hex: light) }
+        UIColor { traits in
+            let isHigh = traits.accessibilityContrast == .high
+            return traits.userInterfaceStyle == .dark
+                ? UIColor(hex: isHigh ? contrastingDark ?? dark : dark)
+                : UIColor(hex: isHigh ? contrastingLight ?? light : light)
+        }
         #else
-        NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(hex: dark) : NSColor(hex: light) }
+        NSColor(name: nil) { appearance in
+            let isHigh = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+            return appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                ? NSColor(hex: isHigh ? contrastingDark ?? dark : dark)
+                : NSColor(hex: isHigh ? contrastingLight ?? light : light)
+        }
         #endif
     }
 }
@@ -48,8 +59,14 @@ extension Color {
 }
 
 extension DotColor {
-    /// The colour, in light appearance or dark.
+    /// The colour, in light appearance or dark, deeper with Increase Contrast on (see
+    /// `contrastingLight`).
     var color: Color {
+        Color(platform: .adaptive(light: light, dark: dark, contrastingLight: contrastingLight, contrastingDark: contrastingDark))
+    }
+
+    /// The colour a page is washed with: always the one drawn (see `contrastingLight`).
+    var washColor: Color {
         Color(platform: .adaptive(light: light, dark: dark))
     }
 

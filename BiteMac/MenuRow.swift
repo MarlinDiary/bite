@@ -178,16 +178,17 @@ final class MenuRow: NSView {
         choose()
     }
 
-    /// As VoiceOver presses a row.
+    /// As VoiceOver presses a row: told it went only if it did, not for a row that's off.
     override func accessibilityPerformPress() -> Bool {
         choose()
-        return true
     }
 
-    private func choose() {
+    @discardableResult
+    private func choose() -> Bool {
         // A row with a menu of its own opens it as the pointer comes, and a click leaves it open.
-        guard let item = enclosingMenuItem, item.isEnabled, !item.hasSubmenu, let menu = item.menu else { return }
+        guard let item = enclosingMenuItem, item.isEnabled, !item.hasSubmenu, let menu = item.menu else { return false }
         Self.keyboard.choose(item, in: menu)
+        return true
     }
 }
 

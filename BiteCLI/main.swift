@@ -30,7 +30,7 @@ do {
     case .mcp:
         // A message a line, each answered in turn, until the AI app closes the tool's input.
         let server = MCPServer(access: pages, version: version)
-        for try await line in FileHandle.standardInput.bytes.lines {
+        for try await line in MCPServer<ShelfPages>.messages(in: FileHandle.standardInput.bytes) {
             if let reply = await server.reply(to: line) {
                 FileHandle.standardOutput.write(Data((reply + "\n").utf8))
             }

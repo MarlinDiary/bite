@@ -26,6 +26,7 @@ struct PageWidgetView: View {
     @Environment(\.widgetContentMargins) private var margins
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     private var ink: DotColor {
         DotPalette.colors[entry.page]
@@ -46,6 +47,11 @@ struct PageWidgetView: View {
             }
             .widgetURL(PageTurns.link(to: entry.page))
             .modifier(OwnBackground(isOnHomeScreen: family.isOnHomeScreen) { PageWash(ink: ink) })
+    }
+
+    /// The page's text, grown as the system's text size has text (see `TextSizeFactor`).
+    private var grow: CGFloat {
+        TextSizeFactor.of(typeSize, upTo: TextSizeFactor.largestInWidgets)
     }
 
     /// A page with nothing on it, in a widget with no dots to tell it by, says so, by the page's name:
@@ -69,7 +75,7 @@ struct PageWidgetView: View {
             let next = turns ? PageTurns.next(after: entry.page, isEmpty: entry.isEmpty) : entry.page
             GeometryReader { proxy in
                 ZStack(alignment: .topLeading) {
-                    PageGlanceView(glance: entry.glance, page: entry.page, ink: ink, metrics: GlanceMetrics(scale: 0.76),
+                    PageGlanceView(glance: entry.glance, page: entry.page, ink: ink, metrics: GlanceMetrics(scale: 0.76 * grow),
                                    firstPartTrailing: next == entry.page ? 0 : WidgetCorner.gap + WidgetCorner.control + 6 - margins.trailing,
                                    safeBottom: PageLines.bottom)
                         .padding(EdgeInsets(top: margins.top, leading: margins.leading, bottom: 0, trailing: margins.trailing))
@@ -81,7 +87,7 @@ struct PageWidgetView: View {
             }
         case .systemMedium:
             ZStack(alignment: .trailing) {
-                PageGlanceView(glance: entry.glance, page: entry.page, ink: ink, metrics: GlanceMetrics(scale: 0.78),
+                PageGlanceView(glance: entry.glance, page: entry.page, ink: ink, metrics: GlanceMetrics(scale: 0.78 * grow),
                                safeBottom: PageLines.bottom)
                     .padding(EdgeInsets(top: margins.top, leading: margins.leading, bottom: 0,
                                         trailing: turns ? WidgetCorner.radius + DotColumn.dot / 2 + 10 : margins.trailing))
@@ -94,7 +100,7 @@ struct PageWidgetView: View {
             PageRing(entry: entry)
         case .accessoryRectangular:
             PageGlanceView(glance: entry.glance, page: entry.page, ink: ink,
-                           metrics: GlanceMetrics(scale: 0.8, flatHeadings: true), ticks: false)
+                           metrics: GlanceMetrics(scale: 0.8 * grow, flatHeadings: true), ticks: false)
         #endif
         default:
             // Large, and bigger: one as tall as a page (iOS and macOS 27), and the extra large one
@@ -105,7 +111,7 @@ struct PageWidgetView: View {
                         .padding(.top, WidgetCorner.gap)
                 }
                 PageGlanceView(glance: entry.glance, page: entry.page, ink: ink,
-                               metrics: GlanceMetrics(scale: family == .systemExtraLarge ? 0.9 : 0.84), safeBottom: PageLines.bottom)
+                               metrics: GlanceMetrics(scale: (family == .systemExtraLarge ? 0.9 : 0.84) * grow), safeBottom: PageLines.bottom)
                     .padding(EdgeInsets(top: turns ? 0 : margins.top, leading: margins.leading, bottom: 0, trailing: margins.trailing))
             }
         }
@@ -171,6 +177,9 @@ private struct GlassDotBar: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("\(DotPalette.colors[dot].localizedName) page")
+                    // As the app's dot bar says: which is shown, and which have nothing on them.
+                    .accessibilityValue(entry.isEmpty[dot] ? Text("Empty") : Text("Has content"))
+                    .accessibilityAddTraits(dot == entry.page ? .isSelected : [])
                 }
             }
             .frame(width: Self.size.width, height: Self.size.height)
@@ -200,6 +209,8 @@ private struct DotColumn: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("\(DotPalette.colors[dot].localizedName) page")
+                .accessibilityValue(entry.isEmpty[dot] ? Text("Empty") : Text("Has content"))
+                .accessibilityAddTraits(dot == entry.page ? .isSelected : [])
                 .position(x: proxy.size.width - WidgetCorner.radius, y: WidgetCorner.radius + CGFloat(dot) * pitch)
             }
         }
@@ -244,7 +255,7 @@ private struct Glass: View {
     var body: some View {
         if renderingMode == .fullColor {
             let name = "Glass\(shape == .capsule ? "Bar" : "Circle")-\(DotPalette.colors[page].name)"
-            Image(name)
+            Image(decorative: name)
                 .resizable()
                 .frame(width: size.width + 6, height: size.height + 15)
                 .frame(width: size.width, height: size.height, alignment: .topLeading)

@@ -43,6 +43,7 @@ struct WelcomeSheet: View {
                         .padding(.bottom, Self.ring * 0.32)
                     Text("Welcome to Bite")
                         .font(.largeTitle.bold())
+                        .accessibilityAddTraits(.isHeader)
                         .multilineTextAlignment(.center)
                         .padding(.bottom, Self.ring * 0.58)
                     // Each in Bite's orange, the icon's, as an Apple app's are in its own colour.

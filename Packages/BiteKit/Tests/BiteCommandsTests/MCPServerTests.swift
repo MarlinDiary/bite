@@ -14,6 +14,20 @@ struct MCPServerTests {
         return try #require(JSONValue(parsing: line))
     }
 
+    /// A message a line, split at line feeds alone: a line separator in a string, as JSON may
+    /// leave unescaped, stays in its message.
+    @Test func messagesAreSplitAtLineFeedsOnly() async throws {
+        let sent = "{\"a\":\"x\u{2028}y\u{2029}z\u{85}!\"}\n{\"b\":1}\r\n\n{\"c\":2}"
+        let bytes = AsyncStream<UInt8> { stream in
+            for byte in Array(sent.utf8) { stream.yield(byte) }
+            stream.finish()
+        }
+        var messages: [String] = []
+        for try await message in MCPServer<FakePages>.messages(in: bytes) { messages.append(message) }
+        #expect(messages == ["{\"a\":\"x\u{2028}y\u{2029}z\u{85}!\"}", "{\"b\":1}", "", "{\"c\":2}"])
+        #expect(JSONValue(parsing: messages[0])?["a"]?.string == "x\u{2028}y\u{2029}z\u{85}!")
+    }
+
     @Test func itStartsInTheVersionAsked() async throws {
         let server = server()
         let reply = try await reply(server, ["jsonrpc": "2.0", "id": 1, "method": "initialize",

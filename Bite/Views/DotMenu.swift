@@ -72,7 +72,7 @@ struct DotMenu: View {
                     // Neither red nor asked about: the page is cleared as an edit, which undo
                     // brings back.
                     Button("Clear Text", systemImage: "eraser") {
-                        store.clear(dot: dot)
+                        clear()
                     }
                     .disabled(isEmpty)
                 }
@@ -104,6 +104,8 @@ struct DotMenu: View {
                     }
                 }
                 .foregroundStyle(.primary)
+                // Named as the symbol names it, which the bars drawn while recording don't.
+                .accessibilityLabel("More")
                 // The glass style pads this out by 7 points all round: to 44 points, the height
                 // of the dot bar, or the status bar's column's 48 on iPhone Duo.
                 .frame(width: size - 14, height: size - 14)
@@ -180,12 +182,19 @@ struct DotMenu: View {
             UIMenu(options: .displayInline, children: [
                 action("Copy Markdown", "doc.on.doc", isOff: isEmpty) { Clipboard.string = store.currentMarkdown(dot: dot) },
                 action("Copy Plain Text", "doc.plaintext", isOff: isEmpty) { Clipboard.string = store.currentPlainText(dot: dot) },
-                action("Clear Text", "eraser", isOff: isEmpty) { store.clear(dot: dot) },
+                action("Clear Text", "eraser", isOff: isEmpty) { clear() },
             ]),
             UIMenu(options: .displayInline, children: [share]),
         ]
     }
 
+
+    /// Clears the page in this window, whose undo brings it back: the store clears it in the
+    /// window in front, which, with two side by side, may be the other one, typed in last.
+    private func clear() {
+        PageWindows.shared.makeCurrent(window)
+        store.clear(dot: dot)
+    }
 
     /// The page as a file, to the share sheet: to Files, a printer, or another app.
     private func export(_ format: PageExport.Format) {

@@ -203,10 +203,11 @@ nonisolated struct SinglePageProvider: AppIntentTimelineProvider {
 nonisolated extension PageEntry {
     /// `page` of `pages`, without its title if so set, as the widget shows it now.
     init(page: Int, pages: [String], widget: String, showsTitle: Bool = true) {
-        let glances = pages.map(PageGlance.init(markdown:))
-        let page = glances.indices.contains(page) ? page : 0
-        let glance = glances[page]
+        // Only as much as any widget shows, and of the others, whether they're empty: each line
+        // read was laid out too, and a long page took a widget's memory.
+        let page = pages.indices.contains(page) ? page : 0
+        let glance = pages.isEmpty ? PageGlance(markdown: "") : PageGlance(markdown: pages[page], firstLines: PageGlance.glancedLines)
         self.init(date: .now, page: page, glance: showsTitle ? glance : glance.withoutTitle(),
-                  isEmpty: glances.map(\.isEmpty), widget: widget)
+                  isEmpty: pages.map(PageGlance.isEmpty), widget: widget)
     }
 }

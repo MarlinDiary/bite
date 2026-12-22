@@ -16,7 +16,7 @@ struct PageCardFace: View {
 
     var body: some View {
         let ink = DotPalette.colors[card.page]
-        let glance = PageGlance(markdown: card.markdown).withoutTitle()
+        let glance = PageGlance(markdown: card.markdown, firstLines: PageGlance.glancedLines).withoutTitle()
         ZStack(alignment: .topLeading) {
             PageWash(ink: ink)
             PageGlanceView(glance: glance, page: card.page, ink: ink, metrics: GlanceMetrics(scale: 0.8), ticks: false,
@@ -50,7 +50,7 @@ struct PagePicker: View {
     @Environment(\.displayScale) private var displayScale
 
     var body: some View {
-        let isEmpty = model.pages.map { PageGlance(markdown: $0).isEmpty }
+        let isEmpty = model.pages.map(PageGlance.isEmpty)
         VStack(spacing: 10) {
             DotRow(selection: $model.selection, isEmpty: isEmpty)
             TabView(selection: $model.selection) {
@@ -93,7 +93,7 @@ struct PickerCardFace: View {
 
     var body: some View {
         let ink = DotPalette.colors[card.page]
-        let glance = PageGlance(markdown: card.markdown)
+        let glance = PageGlance(markdown: card.markdown, firstLines: PageGlance.glancedLines)
         ZStack(alignment: .topLeading) {
             PageWash(ink: ink)
             if glance.isEmpty {
@@ -138,13 +138,15 @@ private struct DotRow: View {
 /// A page sent in Messages, read whole, as Bite shows it, on its wash: to read, not to change.
 struct PageReader: View {
     let card: PageCard
+    /// The page's text at the system's text size, as on Bite's pages.
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let ink = DotPalette.colors[card.page]
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 PageGlanceView(glance: PageGlance(markdown: card.markdown), page: card.page, ink: ink,
-                               metrics: GlanceMetrics(scale: 1), ticks: false, showsAll: true)
+                               metrics: GlanceMetrics(scale: TextSizeFactor.of(typeSize)), ticks: false, showsAll: true)
                 if card.isCut {
                     Text("The rest of this page was too long to send.")
                         .font(.footnote)

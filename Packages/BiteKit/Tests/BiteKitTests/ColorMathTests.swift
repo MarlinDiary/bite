@@ -29,4 +29,24 @@ struct ColorMathTests {
         #expect(ColorMath.brightestChannel(of: 0x2080FF) == 1)
         #expect(ColorMath.brightestChannel(of: 0x802010) == ColorMath.brightestChannel(of: 0x808080))
     }
+
+    /// With more contrast asked for, every page's colour stands 4.5:1 apart from its washed page,
+    /// as text must: darker in light appearance, lighter in dark, its hue kept. Those that already
+    /// do stay as they are.
+    @Test func eachColourStandsApartFromItsPage() {
+        for colour in DotPalette.colors {
+            for (hex, contrasting, isDark) in [(colour.light, colour.contrastingLight, false), (colour.dark, colour.contrastingDark, true)] {
+                let page = ColorMath.laying(hex, at: isDark ? 0.09 : 0.08, over: isDark ? 0x000000 : 0xFFFFFF)
+                #expect(ColorMath.contrast(contrasting, page) >= 4.5, "\(colour.name)")
+                if ColorMath.contrast(hex, page) >= 4.5 {
+                    #expect(contrasting == hex, "\(colour.name)")
+                } else {
+                    #expect(ColorMath.contrast(contrasting, page) < 4.8, "\(colour.name): no further than it takes")
+                }
+            }
+        }
+        #expect(ColorMath.contrast(0x000000, 0xFFFFFF) > 20.9)
+        #expect(ColorMath.laying(0xFF0000, at: 0.5, over: 0x0000FF) == 0x800080)
+    }
 }
+

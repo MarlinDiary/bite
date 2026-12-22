@@ -61,9 +61,14 @@ final class SpotlightIndex: NSObject, CSSearchableIndexDelegate {
 
     func start() {
         (index as? CSSearchableIndex)?.indexDelegate = self
-        store.onSave = { [weak self] dots in
+        store.onSave = { [weak self] dots, isTimed in
             guard let self, isOn, isReady, !isReplacing else { return }
-            update(dots.sorted())
+            if isTimed {
+                updateSoon(dots)
+            } else {
+                waitingDots.formUnion(dots)
+                updateWaiting()
+            }
         }
         preferences = NotificationCenter.default.addObserver(forName: Preferences.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.preferencesChanged() }
@@ -159,6 +164,37 @@ final class SpotlightIndex: NSObject, CSSearchableIndexDelegate {
         index.beginBatch()
         putIn(dots)
         endBatch()
+    }
+
+    /// Pages saved as typing goes on, every second or so, go in once it pauses, or every few
+    /// seconds if it doesn't: each time, the page was read whole, and a first line being typed put
+    /// all its lines in again. A save asked for, as Bite leaves the screen, puts them in at once.
+    private var waitingDots: Set<Int> = []
+    private var waitingUpdate: Task<Void, Never>?
+    private var waitingSince: ContinuousClock.Instant?
+
+    private func updateSoon(_ dots: Set<Int>) {
+        guard !dots.isEmpty else { return }
+        waitingDots.formUnion(dots)
+        let now = ContinuousClock.now
+        let since = waitingSince ?? now
+        waitingSince = since
+        waitingUpdate?.cancel()
+        waitingUpdate = Task { [weak self] in
+            try? await Task.sleep(until: min(now + .seconds(2), since + .seconds(10)))
+            guard !Task.isCancelled else { return }
+            self?.updateWaiting()
+        }
+    }
+
+    private func updateWaiting() {
+        waitingUpdate?.cancel()
+        waitingUpdate = nil
+        waitingSince = nil
+        let dots = waitingDots
+        waitingDots = []
+        guard !dots.isEmpty, isOn, isReady, !isReplacing else { return }
+        update(dots.sorted())
     }
 
     /// Puts each page's new lines in and takes out the ones that have gone. A new first line,

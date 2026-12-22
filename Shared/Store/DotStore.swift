@@ -46,8 +46,9 @@ final class DotStore {
     @ObservationIgnored var onLocalChange: ((Int) -> Void)?
     /// Set by iCloud sync, which is told when another page is picked: someone's using Bite.
     @ObservationIgnored var onSelectionChange: (() -> Void)?
-    /// Set by the Spotlight index, which is told of the pages written to disk.
-    @ObservationIgnored var onSave: ((Set<Int>) -> Void)?
+    /// Set by the Spotlight index, which is told of the pages written to disk, and whether it was
+    /// a save a moment after a change, as typing goes on, or one asked for.
+    @ObservationIgnored var onSave: ((Set<Int>, _ isTimed: Bool) -> Void)?
     /// Set on the phone by its widgets' copy of the pages (see `WidgetShelf`), which is told when
     /// pages are written to disk.
     @ObservationIgnored var onSaveForWidgets: (() -> Void)?
@@ -92,8 +93,19 @@ final class DotStore {
     /// end as what's shared at its end changes.
     @ObservationIgnored var pageIsAtEnd: ((Int) -> Bool)?
     /// Set by the Mac's panel, which comes up on a page asked for from Siri or Shortcuts. The
-    /// phone's comes up with Bite, which the system brings to the front.
-    @ObservationIgnored var showInEditor: ((Int) -> Void)?
+    /// phone's comes up with Bite, which the system brings to the front. One asked for before the
+    /// panel is there, as a widget clicked while Bite was out launches it, waits for it: until
+    /// what set it is done, as the panel is made before the ring it comes up under.
+    @ObservationIgnored var showInEditor: ((Int) -> Void)? {
+        didSet {
+            guard showInEditor != nil, let waiting = waitingShow else { return }
+            waitingShow = nil
+            DispatchQueue.main.async { [weak self] in
+                self?.showInEditor?(waiting)
+            }
+        }
+    }
+    @ObservationIgnored private var waitingShow: Int?
 
     private static let selectionKey = "selectedDot"
     /// Whether these are the person's own pages, whose page picked is kept for Bite to open on
@@ -193,7 +205,11 @@ final class DotStore {
     func open(dot: Int) {
         guard markdown.indices.contains(dot) else { return }
         selection = dot
-        showInEditor?(dot)
+        if let showInEditor {
+            showInEditor(dot)
+        } else {
+            waitingShow = dot
+        }
     }
 
     /// Adds `text` to the end of a dot's page, from Siri or Shortcuts, as if typed there (see
@@ -304,6 +320,12 @@ final class DotStore {
 
     func saveNow() {
         reportPendingEdits()
+        writeUnsaved(isTimed: false)
+    }
+
+    /// Writes the pages changed since the last save, as they stand, without typing still to be
+    /// reported.
+    private func writeUnsaved(isTimed: Bool) {
         saveTask?.cancel()
         saveTask = nil
         let saved = unsaved
@@ -316,18 +338,24 @@ final class DotStore {
             }
         }
         unsaved.removeAll()
+        if !saved.isEmpty || !isTimed {
+            onSave?(saved, isTimed)
+        }
         if !saved.isEmpty {
-            onSave?(saved)
             onSaveForWidgets?()
         }
     }
 
+    /// A save a moment after a change, of what's been reported. Typing since is on its way, worked
+    /// out off the main thread, and saved once it comes: reported here, the whole page was read
+    /// back on the main thread, every second or so while typing went on, which made a long page
+    /// stutter. Leaving Bite, and anything that needs the page as it is, saves it all at once.
     private func scheduleSave() {
         saveTask?.cancel()
         saveTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(800))
             guard !Task.isCancelled else { return }
-            self?.saveNow()
+            self?.writeUnsaved(isTimed: true)
         }
     }
 

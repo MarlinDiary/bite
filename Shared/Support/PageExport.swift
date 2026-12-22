@@ -103,8 +103,11 @@ enum PageExport {
         return data as Data
     }
 
-    /// The page's lines, in the pages of paper they go on: as many on each as fit, found by halves.
-    /// A line taller than a page of paper has one of its own, and goes on under its foot.
+    /// The page's lines, in the pages of paper they go on: as many on each as fit. Found from the
+    /// sheet's first line, by twice as many each time until they don't fit, then by halves: found
+    /// by halves of all the lines left, every sheet of a long page laid out half the page, and
+    /// sharing it stopped Bite for a while. A line taller than a page of paper has one of its own,
+    /// and goes on under its foot.
     private static func paginate(_ glance: PageGlance, page: Int, ink: DotColor, width: CGFloat,
                                  height: CGFloat) -> [[PageGlance.Line]] {
         let lines = glance.lines
@@ -121,15 +124,21 @@ enum PageExport {
         while start < lines.count {
             while start < lines.count, lines[start].isBlank { start += 1 }
             guard start < lines.count else { break }
-            var low = start + 1
-            var high = lines.count
-            if fits(start..<low) {
-                while low < high {
-                    let middle = (low + high + 1) / 2
-                    if fits(start..<middle) { low = middle } else { high = middle - 1 }
+            let left = lines.count - start
+            // How many lines fit, and how many are known not to: none known yet.
+            var fitting = 1
+            if fits(start..<(start + 1)) {
+                var tooMany = left + 1
+                while fitting < left, tooMany > left {
+                    let count = min(fitting * 2, left)
+                    if fits(start..<(start + count)) { fitting = count } else { tooMany = count }
+                }
+                while tooMany - fitting > 1 {
+                    let middle = (fitting + tooMany) / 2
+                    if fits(start..<(start + middle)) { fitting = middle } else { tooMany = middle }
                 }
             }
-            var end = low
+            var end = start + fitting
             while end - 1 > start, end < lines.count, lines[end - 1].kind.isHeading { end -= 1 }
             sheets.append(Array(lines[start..<end]))
             start = end

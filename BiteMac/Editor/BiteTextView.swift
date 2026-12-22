@@ -107,6 +107,11 @@ final class BiteTextView: NSTextView {
         hasMarkedText()
     }
 
+    /// The text an input method is still composing, if any.
+    var composingRange: NSRange? {
+        hasMarkedText() ? markedRange() : nil
+    }
+
     var isFirstResponder: Bool {
         window?.firstResponder === self
     }
@@ -561,6 +566,31 @@ final class BiteTextView: NSTextView {
             return
         }
         super.mouseDown(with: event)
+    }
+
+    /// VoiceOver ticks the page's to-dos off and on, and opens its links, from its actions, as on
+    /// a phone: a box is drawn, not text, and a link is a style of the text's own, which VoiceOver
+    /// doesn't see, so either took a click on it.
+    override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
+        guard let editor else { return super.accessibilityCustomActions() }
+        let ticks = editor.toDos().map { toDo in
+            let name = toDo.isChecked ? String(localized: "Untick \(toDo.text)") : String(localized: "Tick Off \(toDo.text)")
+            return NSAccessibilityCustomAction(name: name) { [weak self] in
+                guard let isChecked = self?.editor?.toggleTodo(at: toDo.location) else { return false }
+                NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [
+                    .announcement: isChecked ? String(localized: "Done") : String(localized: "Not Done"),
+                    .priority: NSAccessibilityPriorityLevel.high.rawValue,
+                ])
+                return true
+            }
+        }
+        let opens = editor.links().filter { editor.canOpenLink(at: $0.range.location) }.prefix(20).map { link in
+            NSAccessibilityCustomAction(name: String(localized: "Open \(link.text)")) { [weak self] in
+                self?.editor?.openLink(at: link.range.location)
+                return true
+            }
+        }
+        return (super.accessibilityCustomActions() ?? []) + ticks + opens
     }
 
     /// Where TextKit finds no line, AppKit did a press wrong. Below the last line it did nothing:

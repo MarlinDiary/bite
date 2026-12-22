@@ -33,6 +33,38 @@ public enum ColorMath {
         [hex >> 16, hex >> 8, hex].map { toLinear(Double($0 & 0xFF) / 255) }.max() ?? 0
     }
 
+    /// How far apart two colours stand, as WCAG measures it: from 1, the same, to 21, black on white.
+    public static func contrast(_ a: UInt32, _ b: UInt32) -> Double {
+        let (lighter, darker) = (max(luminance(a), luminance(b)), min(luminance(a), luminance(b)))
+        return (lighter + 0.05) / (darker + 0.05)
+    }
+
+    /// `hex` laid at `opacity` over `background`, as a page's wash lies on it.
+    public static func laying(_ hex: UInt32, at opacity: Double, over background: UInt32) -> UInt32 {
+        [16, 8, 0].reduce(UInt32(0)) { mixed, shift in
+            let top = Double((hex >> UInt32(shift)) & 0xFF), bottom = Double((background >> UInt32(shift)) & 0xFF)
+            return mixed | UInt32((top * opacity + bottom * (1 - opacity)).rounded()) << UInt32(shift)
+        }
+    }
+
+    /// `hex` made darker, on a light background, or lighter, on a dark one, in OKLab, its hue
+    /// kept, as far as it takes to stand `ratio` apart from `background`: as it is if it does.
+    public static func standingOut(_ hex: UInt32, from background: UInt32, by ratio: Double) -> UInt32 {
+        let step = luminance(background) > 0.18 ? -0.005 : 0.005
+        var delta = 0.0
+        var color = hex
+        while contrast(color, background) < ratio, abs(delta) < 1 {
+            delta += step
+            color = adjustingLightness(hex, by: delta)
+        }
+        return color
+    }
+
+    private static func luminance(_ hex: UInt32) -> Double {
+        let channels = [hex >> 16, hex >> 8, hex].map { toLinear(Double($0 & 0xFF) / 255) }
+        return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
+    }
+
     private static func toLinear(_ c: Double) -> Double {
         c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
     }

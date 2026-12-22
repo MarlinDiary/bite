@@ -37,4 +37,29 @@ extension DotColor {
     public var pageName: String {
         String(format: String(localized: "%@ Dot", bundle: .module), localizedName)
     }
+
+    /// The colour for marks and text on its page, a caret or a link, when the person has asked
+    /// for more contrast: in light appearance darkened, in dark lightened, as far as it takes to
+    /// stand 4.5:1 apart from the page washed with it, as text must. As drawn, Yellow stood only
+    /// 2.2:1 apart from its own page. Otherwise the colours stay as they are.
+    public var contrastingLight: UInt32 {
+        ContrastingInk.light[light] ?? ContrastingInk.standingOut(light, isDark: false)
+    }
+
+    public var contrastingDark: UInt32 {
+        ContrastingInk.dark[dark] ?? ContrastingInk.standingOut(dark, isDark: true)
+    }
+}
+
+/// The colours that stand apart enough, worked out once for the palette's.
+private enum ContrastingInk {
+    static let light = Dictionary(DotPalette.colors.map { ($0.light, standingOut($0.light, isDark: false)) }, uniquingKeysWith: { a, _ in a })
+    static let dark = Dictionary(DotPalette.colors.map { ($0.dark, standingOut($0.dark, isDark: true)) }, uniquingKeysWith: { a, _ in a })
+
+    /// Against the page as it's washed with the colour: as `PageTint` washes it, over white, or
+    /// in dark appearance black.
+    static func standingOut(_ hex: UInt32, isDark: Bool) -> UInt32 {
+        let page = ColorMath.laying(hex, at: isDark ? 0.09 : 0.08, over: isDark ? 0x000000 : 0xFFFFFF)
+        return ColorMath.standingOut(hex, from: page, by: 4.5)
+    }
 }

@@ -35,6 +35,23 @@ nonisolated extension PlatformColor {
         #endif
     }
 
+    /// As `adaptive(light:dark:)`, with the colours for when the person has asked for more
+    /// contrast: Increase Contrast, in Accessibility.
+    static func adaptive(light: PlatformColor, dark: PlatformColor,
+                         contrastingLight: PlatformColor, contrastingDark: PlatformColor) -> PlatformColor {
+        #if canImport(UIKit)
+        UIColor { traits in
+            let isHigh = traits.accessibilityContrast == .high
+            return traits.userInterfaceStyle == .dark ? (isHigh ? contrastingDark : dark) : (isHigh ? contrastingLight : light)
+        }
+        #else
+        NSColor(name: nil) { appearance in
+            let isHigh = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+            return appearance.isDark ? (isHigh ? contrastingDark : dark) : (isHigh ? contrastingLight : light)
+        }
+        #endif
+    }
+
     /// `color` with `alpha` in light appearance and `darkAlpha` in dark, for a colour that is
     /// itself different in each.
     static func adaptive(_ color: PlatformColor, alpha: CGFloat, darkAlpha: CGFloat) -> PlatformColor {

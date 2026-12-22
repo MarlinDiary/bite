@@ -95,6 +95,7 @@ struct ToDosView: View {
     let entry: ToDosEntry
     @Environment(\.widgetFamily) private var family
     @Environment(\.widgetContentMargins) private var margins
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         content
@@ -118,11 +119,12 @@ struct ToDosView: View {
             if entry.toDos.isEmpty {
                 AllDone(date: entry.date)
             } else {
+                let grow = ToDoMetrics(typeSize).grow
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(entry.toDos.prefix(3)) { toDo in
                         HStack(spacing: 6) {
-                            Checkbox(isChecked: false, ink: DotPalette.colors[toDo.page], size: 12, scale: 0.63)
-                            Text(toDo.line.text).font(.system(size: 14)).lineLimit(1)
+                            Checkbox(isChecked: false, ink: DotPalette.colors[toDo.page], size: 12 * grow, scale: 0.63 * grow)
+                            Text(toDo.line.text).font(.system(size: 14 * grow)).lineLimit(1)
                         }
                     }
                 }
@@ -147,25 +149,33 @@ struct ToDosView: View {
     }
 }
 
-/// The sizes of a to-do's row.
-nonisolated enum ToDoMetrics {
-    static let font: CGFloat = 15
-    static let box: CGFloat = 17
-    static let boxGap: CGFloat = 9
-    static let spacing: CGFloat = 9
-    static var height: CGFloat { max(box, GlanceMetrics.row(font)) }
+/// The sizes of a to-do's row, grown as the system's text size has text (see `TextSizeFactor`).
+nonisolated struct ToDoMetrics {
+    var grow: CGFloat = 1
+
+    init(_ typeSize: DynamicTypeSize) {
+        grow = TextSizeFactor.of(typeSize, upTo: TextSizeFactor.largestInWidgets)
+    }
+
+    var font: CGFloat { 15 * grow }
+    var box: CGFloat { 17 * grow }
+    var boxGap: CGFloat { 9 * grow }
+    var spacing: CGFloat { 9 * grow }
+    var height: CGFloat { max(box, GlanceMetrics.row(font)) }
 }
 
 /// As many to-dos as fit, whole. The rest wait their turn, coming up as these are ticked off.
 private struct ToDoList: View {
     let toDos: [OpenToDo]
     let opensPages: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
+        let metrics = ToDoMetrics(typeSize)
         GeometryReader { proxy in
-            let pitch = ToDoMetrics.height + ToDoMetrics.spacing
-            let rows = max(1, Int(((proxy.size.height + ToDoMetrics.spacing) / pitch).rounded(.down)))
-            VStack(alignment: .leading, spacing: ToDoMetrics.spacing) {
+            let pitch = metrics.height + metrics.spacing
+            let rows = max(1, Int(((proxy.size.height + metrics.spacing) / pitch).rounded(.down)))
+            VStack(alignment: .leading, spacing: metrics.spacing) {
                 ForEach(toDos.prefix(rows)) { toDo in
                     ToDoRow(toDo: toDo, opensPage: opensPages)
                 }
@@ -179,26 +189,30 @@ private struct ToDoList: View {
 private struct ToDoRow: View {
     let toDo: OpenToDo
     let opensPage: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let ink = DotPalette.colors[toDo.page]
         let done = toDo.line.isChecked
-        HStack(spacing: ToDoMetrics.boxGap) {
+        let metrics = ToDoMetrics(typeSize)
+        HStack(spacing: metrics.boxGap) {
             Toggle(isOn: done,
                    intent: ToggleToDoIntent(PageTick(page: toDo.page, block: toDo.line.block, text: toDo.line.text, done: !done))) {
                 EmptyView()
             }
-            .toggleStyle(CheckboxStyle(ink: ink, size: ToDoMetrics.box, scale: ToDoMetrics.box / 19))
+            .toggleStyle(CheckboxStyle(ink: ink, size: metrics.box, scale: metrics.box / 19))
+            // Its to-do, for VoiceOver, which said only that it was a switch.
+            .accessibilityLabel(toDo.line.text)
             text
         }
-        .frame(height: ToDoMetrics.height)
+        .frame(height: metrics.height)
     }
 
     @ViewBuilder
     private var text: some View {
         let done = toDo.line.isChecked
         let label = Text(toDo.line.text)
-            .font(.system(size: ToDoMetrics.font))
+            .font(.system(size: ToDoMetrics(typeSize).font))
             .foregroundStyle(done ? Color.systemSecondaryLabel : Color.systemLabel)
             .strikethrough(done)
             .lineLimit(1)

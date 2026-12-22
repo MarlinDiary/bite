@@ -71,7 +71,7 @@ struct PagesView<Leading: View, Trailing: View>: View {
                 #endif
 
                 // A flat, faint wash of the dot's colour behind every page, like tinted paper.
-                accent.opacity(PageTint.opacity(dark: colorScheme == .dark))
+                DotPalette.colors[visiblePage].washColor.opacity(PageTint.opacity(dark: colorScheme == .dark))
                     .ignoresSafeArea()
                     .animation(washChangesAtOnce ? nil : .easeInOut(duration: 0.35), value: visiblePage)
 

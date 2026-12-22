@@ -2,6 +2,9 @@ import Foundation
 import OSLog
 import WidgetKit
 import BiteKit
+#if os(iOS) || os(visionOS)
+import UIKit
+#endif
 
 /// Keeps Bite's widgets showing the pages as they are: a copy of every page where the widgets can
 /// read it (see `PageShelf`), written as the pages are, and the widgets told to look again.
@@ -13,6 +16,13 @@ final class WidgetShelf {
     #if os(macOS)
     private var ticksLeft: (any NSObjectProtocol)?
     private var sharesLeft: (any NSObjectProtocol)?
+    #endif
+    /// The pages as last written for the widgets: read back from the copy only the first time.
+    private var written: (markdown: [String], modified: [Date?])?
+    private var lastReload: ContinuousClock.Instant?
+    private var waitingReload: Task<Void, Never>?
+    #if os(iOS) || os(visionOS)
+    private var leaving: (any NSObjectProtocol)?
     #endif
 
     init(store: DotStore, folder: URL? = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: PageShelf.appGroup)) {
@@ -40,6 +50,13 @@ final class WidgetShelf {
             MainActor.assumeIsolated { self?.update() }
         }
         #endif
+        #if os(iOS) || os(visionOS)
+        // A change of a moment ago, left for the widgets to read in a moment, is read before Bite
+        // is stopped.
+        leaving = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.reloadWaiting() }
+        }
+        #endif
         // The pages as they are as Bite opens, which a widget added before then has no copy of.
         update()
     }
@@ -50,9 +67,57 @@ final class WidgetShelf {
     func update() {
         takeTicks()
         takeShares()
-        guard let shelf, shelf.read() != store.markdown || shelf.readModified() != store.modified,
-              (try? shelf.write(store.markdown, modified: store.modified)) != nil else { return }
+        guard let shelf else { return }
+        let pages = (markdown: store.markdown, modified: store.modified)
+        if written == nil, shelf.read() == pages.markdown, shelf.readModified() == pages.modified {
+            written = pages
+        }
+        // Once a second or so while typing goes on: the copy was read twice each time, to see.
+        guard written?.markdown != pages.markdown || written?.modified != pages.modified,
+              (try? shelf.write(pages.markdown, modified: pages.modified)) != nil else { return }
+        written = pages
         Self.log.info("Wrote the pages for the widgets")
+        reload()
+    }
+
+    /// Typing that goes on has the widgets read the pages again every couple of seconds, not at
+    /// every save: each time, every widget read and laid out all seven pages again. Off screen, as
+    /// for a widget's tick or a sync in the background, they read them at once, Bite maybe stopped
+    /// any moment.
+    private func reload() {
+        #if os(watchOS)
+        // A watch's pages change a tick or a line at a time.
+        reloadNow()
+        #else
+        #if os(iOS) || os(visionOS)
+        let isOnScreen = UIApplication.shared.applicationState == .active
+        #else
+        let isOnScreen = true
+        #endif
+        guard isOnScreen, let last = lastReload, ContinuousClock.now - last < Self.reloadsApart else {
+            reloadNow()
+            return
+        }
+        guard waitingReload == nil else { return }
+        waitingReload = Task { [weak self] in
+            try? await Task.sleep(until: last + Self.reloadsApart)
+            guard !Task.isCancelled else { return }
+            self?.reloadNow()
+        }
+        #endif
+    }
+
+    private static let reloadsApart: Duration = .seconds(2)
+
+    private func reloadWaiting() {
+        guard waitingReload != nil else { return }
+        reloadNow()
+    }
+
+    private func reloadNow() {
+        waitingReload?.cancel()
+        waitingReload = nil
+        lastReload = .now
         WidgetCenter.shared.reloadAllTimelines()
         #if os(watchOS)
         // And the Smart Stack asked again which to show first: a page changed lately (see

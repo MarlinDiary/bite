@@ -64,7 +64,8 @@ nonisolated final class MicCapture: @unchecked Sendable {
         // goes on with what's there now.
         configurationObserver = NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { [weak self] _ in
-            Self.queue.async { self?.restart() }
+            guard let self else { return }
+            Self.queue.async { self.restart() }
         }
     }
 

@@ -83,4 +83,20 @@ struct PageIntentTests {
         #expect(store.selection == 4)
         #expect(shown == [4])
     }
+
+    /// Opened before the Mac's panel is there, as a widget clicked while Bite was out launches it,
+    /// the page waits for the panel, which comes up on it once whatever made it is done.
+    @Test func openingBeforeThePanelWaitsForIt() async throws {
+        let store = DotStore(folder: folder())
+        store.open(dot: PageToOpen.red.dot)
+        #expect(store.selection == PageToOpen.red.dot)
+        var shown: [Int] = []
+        store.showInEditor = { shown.append($0) }
+        #expect(shown.isEmpty)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(shown == [PageToOpen.red.dot])
+        store.showInEditor = { shown.append($0 + 100) }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(shown == [PageToOpen.red.dot])
+    }
 }

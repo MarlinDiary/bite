@@ -46,27 +46,40 @@ extension PageShelf {
     /// where a widget's tick is run in the widget's own process.
     public static let ticksLeft = Notification.Name("\(appGroup).ticksLeft")
 
+    private var ticksFolder: URL {
+        folder.appending(path: "Ticks", directoryHint: .isDirectory)
+    }
+
+    /// Where ticks were all kept together, before each had a file of its own: one left by a
+    /// widget of an older Bite is still taken.
     private var ticksFile: URL {
         folder.appending(path: "Ticks.json")
     }
 
-    /// Leaves a widget's tick for Bite, which takes it in as it next runs (see `takeTicks`).
-    public func leave(_ tick: PageTick) throws {
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let ticks = readTicks() + [tick]
-        try JSONEncoder().encode(ticks).write(to: ticksFile, options: .atomic)
+    /// Leaves a widget's tick for Bite, which takes it in as it next runs (see `takeTicks`): each
+    /// in a file of its own, as shares are. Kept in one file, a tick left as Bite took the others,
+    /// or as another widget left one, was lost, and its to-do unticked itself.
+    public func leave(_ tick: PageTick, at date: Date = .now) throws {
+        try FileManager.default.createDirectory(at: ticksFolder, withIntermediateDirectories: true)
+        let name = String(format: "%017.6f", date.timeIntervalSince1970) + "-" + UUID().uuidString + ".json"
+        try JSONEncoder().encode(tick).write(to: ticksFolder.appending(path: name), options: .atomic)
     }
 
     /// The ticks left since Bite last took them, oldest first, which are then gone from the shelf.
     public func takeTicks() -> [PageTick] {
-        let ticks = readTicks()
-        if !ticks.isEmpty { try? FileManager.default.removeItem(at: ticksFile) }
+        var ticks: [PageTick] = []
+        if let data = try? Data(contentsOf: ticksFile) {
+            try? FileManager.default.removeItem(at: ticksFile)
+            ticks = (try? JSONDecoder().decode([PageTick].self, from: data)) ?? []
+        }
+        let files = (try? FileManager.default.contentsOfDirectory(at: ticksFolder, includingPropertiesForKeys: nil)) ?? []
+        for file in files.filter({ $0.pathExtension == "json" }).sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+            defer { try? FileManager.default.removeItem(at: file) }
+            if let data = try? Data(contentsOf: file), let tick = try? JSONDecoder().decode(PageTick.self, from: data) {
+                ticks.append(tick)
+            }
+        }
         return ticks
-    }
-
-    private func readTicks() -> [PageTick] {
-        guard let data = try? Data(contentsOf: ticksFile) else { return [] }
-        return (try? JSONDecoder().decode([PageTick].self, from: data)) ?? []
     }
 
     /// A tick and when it was made, for a widget that shows a to-do ticked off for a moment before

@@ -43,6 +43,32 @@ public struct PageGlance: Sendable, Hashable {
         self.lines = lines
     }
 
+    /// The first `limit` lines of a page, read from as few of its first lines as give them: the
+    /// lines a widget, a card or a watch's list shows, of a page that may run to thousands, each
+    /// read and laid out, in a widget that has only so much memory.
+    public init(markdown: String, firstLines limit: Int) {
+        var take = max(limit, 1)
+        while true {
+            var end = markdown.startIndex
+            for _ in 0..<take where end < markdown.endIndex {
+                end = markdown[end...].firstIndex(of: "\n").map(markdown.index(after:)) ?? markdown.endIndex
+            }
+            self.init(markdown: String(markdown[..<end]))
+            if end == markdown.endIndex || lines.count > limit { break }
+            take *= 2
+        }
+        if lines.count > limit { lines.removeLast(lines.count - limit) }
+    }
+
+    /// Whether a page has nothing on it but empty lines, read only as far as its first line with
+    /// something on it.
+    public static func isEmpty(_ markdown: String) -> Bool {
+        PageGlance(markdown: markdown, firstLines: 1).isEmpty
+    }
+
+    /// As many lines as any widget or card shows, with plenty to spare.
+    public static let glancedLines = 80
+
     /// True for a page with nothing on it but empty lines.
     public var isEmpty: Bool {
         lines.isEmpty
@@ -69,6 +95,17 @@ public struct PageGlance: Sendable, Hashable {
     /// What the page is about, for a line next to the clock: its first line with words on it.
     public var title: String? {
         lines.lazy.map { $0.text.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty }
+    }
+
+    /// A page's `title`, read from its first lines only, as nothing further down changes it: a
+    /// window's name is kept as the page is typed on, and a long page took a while to read whole.
+    public static func title(of markdown: String) -> String? {
+        var end = markdown.startIndex
+        for _ in 0..<20 where end < markdown.endIndex {
+            end = markdown[end...].firstIndex(of: "\n").map(markdown.index(after:)) ?? markdown.endIndex
+        }
+        if let title = PageGlance(markdown: String(markdown[..<end])).title { return title }
+        return end == markdown.endIndex ? nil : PageGlance(markdown: markdown).title
     }
 
     /// The page's to-dos: how many are still to do, and how many in all.

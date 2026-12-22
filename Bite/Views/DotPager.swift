@@ -143,6 +143,13 @@ final class DotPagerCoordinator: NSObject, UIScrollViewDelegate {
         scrollView.delegate = self
         scrollView.scrollsToTop = false
         scrollView.pageViews = controllers.map(\.textView)
+        // And says which page it's on, as it does for a list's pages.
+        scrollView.turnForVoiceOver = { [weak self] page in
+            guard let self, self.controllers.indices.contains(page), let select = self.select else { return false }
+            select(page)
+            UIAccessibility.post(notification: .pageScrolled, argument: DotPalette.colors[page].pageName)
+            return true
+        }
         scrollView.onLayout = { [weak self] in
             guard let self else { return }
             if let waiting = self.waitingReveal {
@@ -956,9 +963,14 @@ final class PagerScrollView: UIScrollView {
             oldValue.forEach { $0.removeFromSuperview() }
             pageViews.forEach { addSubview($0) }
             setNeedsLayout()
+            hideOtherPagesFromVoiceOver()
         }
     }
-    var currentPage = 0
+    var currentPage = 0 {
+        didSet { hideOtherPagesFromVoiceOver() }
+    }
+    /// VoiceOver's three-finger swipe, to the page asked for: whether it went.
+    var turnForVoiceOver: ((Int) -> Bool)?
     /// After the pages are laid out.
     var onLayout: (() -> Void)?
     private var isChangingPage = false
@@ -1006,6 +1018,25 @@ final class PagerScrollView: UIScrollView {
         let contentSize = CGSize(width: size.width * CGFloat(pageViews.count), height: size.height)
         if self.contentSize != contentSize { self.contentSize = contentSize }
         onLayout?()
+    }
+
+    /// VoiceOver reads the page on screen, not the ones beside it, off screen, which it read on
+    /// into, and in which a double tap edited a page not shown.
+    private func hideOtherPagesFromVoiceOver() {
+        for (index, view) in pageViews.enumerated() {
+            let isHidden = index != currentPage
+            if view.accessibilityElementsHidden != isHidden { view.accessibilityElementsHidden = isHidden }
+        }
+    }
+
+    /// A three-finger swipe turns the page, as a finger's swipe does: the offset, kept on the page
+    /// for anything else (see `setContentOffset`), never moved for it.
+    override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
+        switch direction {
+        case .left, .next: turnForVoiceOver?(currentPage + 1) ?? false
+        case .right, .previous: turnForVoiceOver?(currentPage - 1) ?? false
+        default: false
+        }
     }
 
     /// UIKit scrolls ancestor scroll views to reveal a first responder's caret. That must never

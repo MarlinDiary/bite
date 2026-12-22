@@ -52,7 +52,7 @@ private struct PageCard: View {
         let ink = DotPalette.colors[dot]
         // Read for the page's changes, which come in as other devices' do.
         let _ = store.revisions[dot]
-        let glance = PageGlance(markdown: store.markdown[dot])
+        let glance = PageGlance(markdown: store.markdown[dot], firstLines: PageGlance.glancedLines)
         NavigationLink(value: dot) {
             Group {
                 if glance.isEmpty {
@@ -73,6 +73,9 @@ private struct PageCard: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
+        // A button VoiceOver named only by the lines it showed, if any: the page, and its title.
+        .accessibilityLabel(Text(ink.pageName))
+        .accessibilityValue(Text(glance.title ?? ""))
         .scenePadding(.horizontal)
         .containerBackground(WatchLook.background(ink), for: .tabView)
     }

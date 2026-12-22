@@ -78,4 +78,35 @@ struct PageGlanceTests {
         try shelf.write(Array(repeating: "", count: 7))
         #expect(shelf.read() == Array(repeating: "", count: 7))
     }
+
+    /// A page's title read from its first lines is the one read from the whole page.
+    @Test func aTitleIsReadFromTheFirstLines() {
+        let long = "\n\n## Plans\n" + String(repeating: "- [ ] more\n", count: 3000)
+        #expect(PageGlance.title(of: long) == "Plans")
+        #expect(PageGlance.title(of: long) == PageGlance(markdown: long).title)
+        let late = String(repeating: "\n", count: 30) + "Late\n"
+        #expect(PageGlance.title(of: late) == "Late")
+        #expect(PageGlance.title(of: "") == nil)
+        #expect(PageGlance.title(of: "\n\n") == nil)
+        #expect(PageGlance.title(of: "- [x] [Tea](https://example.com)") == PageGlance(markdown: "- [x] [Tea](https://example.com)").title)
+    }
+
+    /// A page's first lines read from its start are its first lines read whole: numbered,
+    /// empty lines folded, nothing more.
+    @Test func firstLinesAreAsIfReadWhole() {
+        let pages = [
+            "", "\n\n\n", "One line", "# Title\n\nBody\n",
+            (1...300).map { "\($0). item \($0)" }.joined(separator: "\n"),
+            String(repeating: "\n", count: 500) + "Far down\n- [ ] a\n",
+            (0..<200).map { $0 % 3 == 0 ? "" : "- [x] done \($0)" }.joined(separator: "\n"),
+        ]
+        for page in pages {
+            let whole = PageGlance(markdown: page)
+            for limit in [1, 2, 5, 80] {
+                let first = PageGlance(markdown: page, firstLines: limit)
+                #expect(first.lines == Array(whole.lines.prefix(limit)), "\(limit) of \(page.prefix(20))")
+            }
+            #expect(PageGlance.isEmpty(page) == whole.isEmpty)
+        }
+    }
 }

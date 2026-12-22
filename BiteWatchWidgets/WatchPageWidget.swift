@@ -78,7 +78,7 @@ nonisolated struct WatchPageProvider: AppIntentTimelineProvider {
 
     private func entry(page: Int, pages: [String]) -> WatchPageEntry {
         let page = pages.indices.contains(page) ? page : 0
-        return WatchPageEntry(date: .now, page: page, glance: PageGlance(markdown: pages[page]))
+        return WatchPageEntry(date: .now, page: page, glance: PageGlance(markdown: pages[page], firstLines: PageGlance.glancedLines))
     }
 }
 

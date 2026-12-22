@@ -70,7 +70,7 @@ enum DebugSnapshot {
                                    replacementRange: NSRange(location: NSNotFound, length: 0))
             }
             if arguments.contains("-snapshotLayers") {
-                func dump(_ view: NSView, _ depth: Int) {
+                @MainActor func dump(_ view: NSView, _ depth: Int) {
                     let layers = (view.layer?.sublayers ?? []).map { "\(type(of: $0))" }.joined(separator: ",")
                     print("LAYERS " + String(repeating: "  ", count: depth) + "\(type(of: view)) frame \(view.frame) layers [\(layers)]")
                     view.subviews.forEach { dump($0, depth + 1) }

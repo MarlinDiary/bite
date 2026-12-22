@@ -53,6 +53,23 @@ struct PageToDosTests {
         #expect(shelf.takeTicks().isEmpty)
     }
 
+    /// Each tick is a file of its own: one left while Bite takes the others isn't lost, and those
+    /// an older Bite's widget left all in one file are still taken, first.
+    @Test func ticksEachHaveAFileOfTheirOwn() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "PageTicks-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let shelf = PageShelf(folder: folder)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try JSONEncoder().encode([tick(0, "old")]).write(to: folder.appending(path: "Ticks.json"))
+        let now = Date.now
+        try shelf.leave(tick(3, "later"), at: now.addingTimeInterval(1))
+        try shelf.leave(tick(2, "sooner"), at: now)
+        let files = try FileManager.default.contentsOfDirectory(atPath: folder.appending(path: "Ticks").path(percentEncoded: false))
+        #expect(files.count == 2)
+        #expect(shelf.takeTicks() == [tick(0, "old"), tick(2, "sooner"), tick(3, "later")])
+        #expect(shelf.takeTicks().isEmpty)
+    }
+
     /// Ticks made in widgets are kept a minute, for a widget to show a to-do ticked off a moment.
     @Test func shownTicksAreKeptAMinute() throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "PageShown-\(UUID().uuidString)")

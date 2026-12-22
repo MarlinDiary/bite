@@ -20,6 +20,28 @@ struct RemoteChangeTests {
         #expect(EditorFuzzTests.problems(in: editor).isEmpty)
     }
 
+    /// A page changed elsewhere while an input method composes here waits till it's done: the
+    /// letters spelled so far stay the input method's, and what's chosen stays, merged with what
+    /// came, which goes back to the store with it.
+    @Test func aChangeWaitsForWhatsBeingComposed() async throws {
+        let editor = EditorHarness("first\nsecond\nthird")
+        var reported: [String] = []
+        editor.controller.onChange = { reported.append($0) }
+        editor.moveCaret(line: 0)
+        editor.startComposing("ni")
+        editor.controller.applyRemote(markdown: "first\nsecond, changed elsewhere\nthird\n")
+        #expect(editor.textView.isComposing)
+        #expect(editor.markdown == "firstni\nsecond\nthird")
+        editor.compose([], commit: "你")
+        #expect(!editor.textView.isComposing)
+        #expect(editor.markdown == "first你\nsecond, changed elsewhere\nthird")
+        #expect(reported.last == "first你\nsecond, changed elsewhere\nthird\n")
+        #expect(EditorFuzzTests.problems(in: editor).isEmpty)
+        // Taken in once: nothing waits any more.
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(editor.markdown == "first你\nsecond, changed elsewhere\nthird")
+    }
+
     /// Where each line is laid out, from the top, the whole page laid out first.
     private func lineTops(_ editor: EditorHarness) -> [CGFloat] {
         #if canImport(UIKit)

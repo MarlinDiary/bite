@@ -20,6 +20,26 @@ nonisolated struct VoiceRelay: Sendable {
         var errorDescription: String? { "The voice relay answered \(status)." }
     }
 
+    /// The relay turned a request away though it knows the key: sent, by the device's clock, at a
+    /// time far from now, as the relay checks it was sent just now.
+    struct TurnedAway: LocalizedError {
+        var errorDescription: String? { String(localized: "Check that this device's date and time are right, then try again.") }
+    }
+
+    /// What a reply other than the one hoped for says went wrong.
+    static func failure(_ data: Data, status: Int) -> any Error {
+        status == 401 && refusal(in: data) == "untrusted" ? TurnedAway() : Failure(status: status)
+    }
+
+    /// Whether a refusal says the relay doesn't know the key: not attested yet, or forgotten.
+    static func isUnknownKey(_ data: Data) -> Bool {
+        refusal(in: data) == "unknown_key"
+    }
+
+    private static func refusal(in data: Data) -> String? {
+        (try? JSONDecoder().decode([String: String].self, from: data))?["error"]
+    }
+
     /// The device's hour of voice input is used: a minute's back at `renewal`.
     struct UsedUp: Error {
         let renewal: Date
@@ -74,7 +94,7 @@ nonisolated struct VoiceRelay: Sendable {
         if status == 429, let renewal = reply?.renews_at.flatMap(date) {
             throw UsedUp(renewal: renewal)
         }
-        guard status == 200, let reply, let apiKey = reply.api_key, let seconds = reply.seconds else { throw Failure(status: status) }
+        guard status == 200, let reply, let apiKey = reply.api_key, let seconds = reply.seconds else { throw failure(data, status: status) }
         return Key(apiKey: apiKey, session: reply.session, seconds: seconds, renewal: reply.renews_at.flatMap(date))
     }
 
@@ -85,8 +105,8 @@ nonisolated struct VoiceRelay: Sendable {
             let reports: [Report]
         }
         let body = try JSONEncoder().encode(Body(time: Self.now, reports: reports))
-        let (_, status) = try await RelayPass.shared.send(body, to: "v1/usage", relay: self)
-        guard status == 204 else { throw Failure(status: status) }
+        let (data, status) = try await RelayPass.shared.send(body, to: "v1/usage", relay: self)
+        guard status == 204 else { throw Self.failure(data, status: status) }
     }
 
     /// `said`, written into a page after `page`, tidied by Claude: into what one person speaking
@@ -101,7 +121,7 @@ nonisolated struct VoiceRelay: Sendable {
         }
         let body = try JSONEncoder().encode(Body(time: Self.now, said: said, page: page, speakers: speakers))
         let (data, status) = try await RelayPass.shared.send(body, to: "v1/tidy", relay: self)
-        guard status == 200 else { throw Failure(status: status) }
+        guard status == 200 else { throw Self.failure(data, status: status) }
         return try Self.whole(String(decoding: data, as: UTF8.self))
     }
 

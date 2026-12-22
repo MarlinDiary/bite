@@ -3,6 +3,25 @@ import SwiftUI
 import WidgetKit
 import BiteKit
 
+/// How much bigger than at the usual size the system's text size has a page's text: as much as
+/// the body text grows, as on Bite's pages (see `TextSizes`). 1 at the usual size, which leaves a
+/// widget as it was. A Mac's desktop has no text size of its own: always the usual one there.
+nonisolated enum TextSizeFactor {
+    /// The body text's size at each of the system's text sizes.
+    private static let bodies: [DynamicTypeSize: CGFloat] = [
+        .xSmall: 14, .small: 15, .medium: 16, .large: 17, .xLarge: 19, .xxLarge: 21, .xxxLarge: 23,
+        .accessibility1: 28, .accessibility2: 33, .accessibility3: 40, .accessibility4: 47, .accessibility5: 53,
+    ]
+
+    /// At `size`, no bigger than at `largest`: a widget has room for only so much.
+    static func of(_ size: DynamicTypeSize, upTo largest: DynamicTypeSize = .accessibility5) -> CGFloat {
+        (bodies[min(size, largest)] ?? 17) / 17
+    }
+
+    /// The largest a widget's text grows to: a few lines still show at it.
+    static let largestInWidgets = DynamicTypeSize.xxxLarge
+}
+
 /// The editor's sizes (see `EditorTheme`), times `scale`, for a page in a widget.
 nonisolated struct GlanceMetrics {
     let scale: CGFloat
@@ -201,6 +220,8 @@ struct PageGlanceView: View {
                     .contentShape(.rect)
                     .onTapGesture { onTick(tick) }
                     .accessibilityAddTraits(.isButton)
+                    // Whether it's done, which VoiceOver said nothing of: a tap does the other.
+                    .accessibilityValue(tick.done ? Text("Not Done") : Text("Done"))
             } else {
                 content
             }
@@ -253,6 +274,8 @@ struct PageGlanceView: View {
                 EmptyView()
             }
             .toggleStyle(CheckboxStyle(ink: ink, size: size, scale: metrics.scale))
+            // Its to-do, for VoiceOver, which said only that it was a switch.
+            .accessibilityLabel(line.text)
         } else {
             Checkbox(isChecked: line.isChecked, ink: ink, size: size, scale: metrics.scale)
         }

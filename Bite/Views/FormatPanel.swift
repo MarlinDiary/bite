@@ -74,7 +74,7 @@ final class FormatPanel: NSObject, UIPopoverPresentationControllerDelegate {
         }
         guard panel == nil, var top = window?.rootViewController else { return }
         while let presented = top.presentedViewController { top = presented }
-        refresh()
+        read()
         let tint = FormatBar.shared.editor?.textView.tintColor ?? .tintColor
         let panel = UIHostingController(rootView: FormatPanelView(panel: self, metrics: metrics).tint(Color(uiColor: tint)))
         panel.view.backgroundColor = .clear
@@ -99,8 +99,19 @@ final class FormatPanel: NSObject, UIPopoverPresentationControllerDelegate {
     }
     #endif
 
-    /// Shows what's on now, as the caret moves while the panel is out.
+    /// Shows what's on now, as the caret moves while the panel is out. Not while it isn't: told
+    /// at every move of the caret or selection, on a phone too, it read every line selected,
+    /// four times over, which made a long selection stutter.
     func refresh() {
+        #if !os(visionOS)
+        // Apple Vision Pro's is SwiftUI's own popover, which this isn't told of.
+        guard panel != nil else { return }
+        #endif
+        read()
+    }
+
+    /// What's on where the caret or selection is.
+    private func read() {
         guard let editor = FormatBar.shared.editor else {
             lineStyle = nil
             lit = []
@@ -118,12 +129,12 @@ final class FormatPanel: NSObject, UIPopoverPresentationControllerDelegate {
 
     func perform(_ action: FormatAction) {
         FormatBar.shared.editor?.perform(action)
-        refresh()
+        read()
     }
 
     func setLineStyle(_ kind: BlockKind) {
         FormatBar.shared.editor?.setLineStyle(kind)
-        refresh()
+        read()
     }
 
     /// A popover still on an iPad in a narrow window, not a sheet.

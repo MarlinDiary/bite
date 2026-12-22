@@ -69,6 +69,13 @@ final class EditorController: NSObject, EditorTextViewDelegate {
         theme = EditorTheme(accent: accent, sizes: textSizes)
         layoutDelegate = BlockLayoutDelegate(theme: theme)
         super.init()
+        // VoiceOver says which page it's in, a page's name being its colour's.
+        let name = DotPalette.colors.indices.contains(dot) ? DotPalette.colors[dot].pageName : nil
+        #if canImport(UIKit)
+        textView.accessibilityLabel = name
+        #else
+        textView.setAccessibilityLabel(name)
+        #endif
         textView.configure()
         textView.editor = self
         textView.delegate = self
@@ -118,8 +125,9 @@ final class EditorController: NSObject, EditorTextViewDelegate {
             isApplyingEdit = false
         }
         pendingEdit = nil
-        // And a link shown as it was being typed.
+        // And a link shown as it was being typed, and another device's change waiting for it.
         linkPreview = nil
+        waitingRemote = nil
         // What's loaded replaces anything still waiting to be reported, say after Clear, and
         // any report still being worked out.
         pendingReport?.cancel()
@@ -156,6 +164,12 @@ final class EditorController: NSObject, EditorTextViewDelegate {
     /// the system's own steps for typing know only where text was, and would have taken out
     /// whatever had moved there.
     func applyRemote(markdown: String) {
+        // Not under an input method: ended to make room, what it had spelled so far was lost with
+        // the line it was on, which came in without it. The page waits till it's done.
+        if textView.isComposing {
+            waitForComposing(markdown)
+            return
+        }
         let incoming = MarkdownParser.parse(markdown).blocks
         let new = incoming.isEmpty ? [Block()] : incoming
         // Read back as Markdown first, so both sides' lines say what the parser says: a list item
@@ -164,12 +178,6 @@ final class EditorController: NSObject, EditorTextViewDelegate {
         guard current != markdown else { return }
         let old = MarkdownParser.parse(current).blocks
         guard old != new else { return }
-        // What an input method was composing goes in as it stands, as when a page is loaded.
-        if textView.isComposing {
-            isApplyingEdit = true
-            textView.unmarkText()
-            isApplyingEdit = false
-        }
         pendingEdit = nil
         typingOverride = nil
         var lines: [NSRange] = []
@@ -251,6 +259,46 @@ final class EditorController: NSObject, EditorTextViewDelegate {
         if isEmpty != reportedEmpty {
             reportedEmpty = isEmpty
             onEmptyChange?(isEmpty)
+        }
+    }
+
+    /// Another device's page, come in while an input method composed here, and the page as it
+    /// was before that began: what was composed is merged into it once it's done.
+    private var waitingRemote: (base: String, markdown: String)?
+
+    private func waitForComposing(_ markdown: String) {
+        if waitingRemote == nil {
+            let before = NSMutableAttributedString(attributedString: storage)
+            if let composing = textView.composingRange, NSMaxRange(composing) <= before.length {
+                before.deleteCharacters(in: composing)
+            }
+            waitingRemote = (PageSnapshot(text: before).markdown(), markdown)
+            retryWaitingRemoteSoon()
+        } else {
+            waitingRemote?.markdown = markdown
+        }
+    }
+
+    /// Takes in a page that waited for an input method, merged with what it put in: as soon as
+    /// the text changes after it's done, before that's reported, and else a moment later.
+    private func takeInWaitingRemote() {
+        guard let waiting = waitingRemote, !textView.isComposing, !isApplyingEdit else { return }
+        waitingRemote = nil
+        let local = PageSnapshot(text: storage).markdown()
+        let merged = TextMerge.merge(base: waiting.base, local: local, remote: waiting.markdown)
+        applyRemote(markdown: merged)
+        // What came in, with what was composed: the store has only what came.
+        if merged != waiting.markdown {
+            changeCount += 1
+            deliver(merged, upTo: changeCount)
+        }
+    }
+
+    private func retryWaitingRemoteSoon() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            guard let self, self.waitingRemote != nil else { return }
+            self.takeInWaitingRemote()
+            if self.waitingRemote != nil { self.retryWaitingRemoteSoon() }
         }
     }
 
@@ -465,6 +513,7 @@ final class EditorController: NSObject, EditorTextViewDelegate {
         }
         contentDidChange(in: changed, withinLine: withinLine)
         if let joinedLine { registerRedoOfJoin(lineAt: joinedLine) }
+        takeInWaitingRemote()
     }
 
     func selectionChanged() {
@@ -1400,6 +1449,10 @@ final class EditorController: NSObject, EditorTextViewDelegate {
     /// of the selected text or at the caret. None in code, or across lines.
     private func linkToEdit() -> PageLink? {
         let selection = clamp(textView.selectedRange)
+        // A link holds no line break: a selection across lines, maybe of the whole page, as the
+        // format bar asks at every move of it, is looked at no further.
+        guard selection.length == 0
+                || string.rangeOfCharacter(from: Self.lineBreaks, options: [], range: selection).location == NSNotFound else { return nil }
         if let link = linkAround(selection) { return link }
         let line = lineRange(at: selection.location)
         // Code holds no links, and a link holds no line break.
@@ -1407,6 +1460,8 @@ final class EditorController: NSObject, EditorTextViewDelegate {
         guard ![.code, .divider].contains(block(of: line).kind), !inCode, !string.substring(with: selection).contains("\n") else { return nil }
         return PageLink(range: selection, text: string.substring(with: selection), destination: "", isWrittenOut: false, isNew: true)
     }
+
+    private static let lineBreaks = CharacterSet(charactersIn: "\n")
 
     /// The page's links, in order.
     func links() -> [PageLink] {
@@ -1553,6 +1608,31 @@ final class EditorController: NSObject, EditorTextViewDelegate {
     /// The page still has `link`'s text where it was.
     private func isStill(_ link: PageLink) -> Bool {
         NSMaxRange(link.range) <= storage.length - 1 && string.substring(with: link.range) == link.text
+    }
+
+    /// A to-do on the page: where its line starts, its text, and whether it's ticked off.
+    struct PageToDo: Equatable {
+        let location: Int
+        let text: String
+        let isChecked: Bool
+    }
+
+    /// The page's first to-dos, in order: for VoiceOver, which ticks them from its actions, their
+    /// boxes drawn rather than text.
+    func toDos(upTo limit: Int = 40) -> [PageToDo] {
+        var toDos: [PageToDo] = []
+        var position = 0
+        while position < storage.length, toDos.count < limit {
+            let line = lineRange(at: position)
+            let kind = block(of: line)
+            if kind.kind == .todo {
+                let content = contentRange(of: line)
+                let text = string.substring(with: NSRange(location: content.lowerBound, length: content.count))
+                toDos.append(PageToDo(location: line.location, text: text.trimmingCharacters(in: .whitespaces), isChecked: kind.isChecked))
+            }
+            position = NSMaxRange(line)
+        }
+        return toDos
     }
 
     /// Ticks or unticks the to-do at `location`, and says which: nil if there's no to-do there.
@@ -2027,6 +2107,7 @@ final class EditorController: NSObject, EditorTextViewDelegate {
         storage.endEditing()
         isApplyingEdit = false
         contentDidChange(in: clampToPage(edit.range))
+        takeInWaitingRemote()
     }
 
     #if canImport(UIKit)
@@ -2358,6 +2439,7 @@ final class EditorController: NSObject, EditorTextViewDelegate {
 
     /// Reports straight away any change not reported yet, as the page is saved, copied or cleared.
     func reportPendingChange() {
+        takeInWaitingRemote()
         guard changeCount > reportedCount else { return }
         pendingReport?.cancel()
         pendingReport = nil

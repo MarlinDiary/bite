@@ -307,6 +307,26 @@ struct ColumnHost<Dots: View, Dot: View, Menu: View>: UIViewControllerRepresenta
     }
 }
 
+/// The column's glass: a capsule that gives under a finger, and the container that runs glass
+/// close together into one. Not the controller's own: a generic type's, reached from its stored
+/// properties' first values, they were said to be reached off the main actor.
+@MainActor
+private enum ColumnGlass {
+    static func containerEffect(spacing: CGFloat) -> UIGlassContainerEffect {
+        let effect = UIGlassContainerEffect()
+        effect.spacing = spacing
+        return effect
+    }
+
+    static func make() -> UIVisualEffectView {
+        let effect = UIGlassEffect(style: .regular)
+        effect.isInteractive = true
+        let glass = UIVisualEffectView(effect: effect)
+        glass.cornerConfiguration = .capsule()
+        return glass
+    }
+}
+
 final class ColumnController<Dots: View, Dot: View, Menu: View>: UIViewController, ColumnArranging {
     let dotsHost: UIHostingController<Dots>
     let dotHost: UIHostingController<Dot>
@@ -339,7 +359,7 @@ final class ColumnController<Dots: View, Dot: View, Menu: View>: UIViewControlle
     }
     /// The dots' glass and Aa's, in a container of glass, which runs glass close together into one:
     /// opening out, the dots' glass takes Aa's back in. Aa's toolbar draws no glass of its own.
-    private let container = UIVisualEffectView(effect: ColumnController.containerEffect(spacing: 10))
+    private let container = UIVisualEffectView(effect: ColumnGlass.containerEffect(spacing: 10))
     /// Whether glass 10 points apart runs together, as the dots' and Aa's move into and out of each
     /// other; not while they stand drawn in, 12 points apart, as the system's own buttons down the
     /// column never run together: the page's dot, giving under a finger, ran into Aa (user,
@@ -367,7 +387,7 @@ final class ColumnController<Dots: View, Dot: View, Menu: View>: UIViewControlle
         guard spacing != containerSpacing else { return }
         containerSpacing = spacing
         UIView.performWithoutAnimation {
-            container.effect = Self.containerEffect(spacing: spacing)
+            container.effect = ColumnGlass.containerEffect(spacing: spacing)
         }
     }
 
@@ -383,8 +403,8 @@ final class ColumnController<Dots: View, Dot: View, Menu: View>: UIViewControlle
         #endif
         return 40
     }
-    private let glass = ColumnController.makeGlass()
-    private let formatGlass = ColumnController.makeGlass()
+    private let glass = ColumnGlass.make()
+    private let formatGlass = ColumnGlass.make()
     /// What of the dots shows: within the glass, 3 points in from its edge, as near its edge as
     /// keeps the dots beside the page's out of sight, drawn in to a round button: 30 points from its
     /// middle, an 18-point dot reaches 21 points out, the glass 24. Cut 5 points in, the dots went
@@ -437,7 +457,7 @@ final class ColumnController<Dots: View, Dot: View, Menu: View>: UIViewControlle
     /// they leave: the button's own glass is SwiftUI's, which runs together with none of UIKit's, and
     /// it lay over the dot (user, 2026-11-01). Its own, which the menu grows out of, takes over at
     /// rest. Aa's turn on its side stands in for it the same way.
-    private let menuStandIn = ColumnController.makeGlass()
+    private let menuStandIn = ColumnGlass.make()
     private let menuStandInImage = UIImageView(image: UIImage(systemName: "ellipsis",
                                                               withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .semibold)))
     /// Watching the stand-in: for it to meet the dot or leave it, and to land, where the button
@@ -453,20 +473,6 @@ final class ColumnController<Dots: View, Dot: View, Menu: View>: UIViewControlle
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) is not supported")
-    }
-
-    private static func containerEffect(spacing: CGFloat) -> UIGlassContainerEffect {
-        let effect = UIGlassContainerEffect()
-        effect.spacing = spacing
-        return effect
-    }
-
-    private static func makeGlass() -> UIVisualEffectView {
-        let effect = UIGlassEffect(style: .regular)
-        effect.isInteractive = true
-        let glass = UIVisualEffectView(effect: effect)
-        glass.cornerConfiguration = .capsule()
-        return glass
     }
 
     /// How long Aa and the "…" button take to come up out of the keys, and when they set off: the

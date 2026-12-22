@@ -121,6 +121,19 @@ struct TextSizeTests {
         try expectSize(editor, line: 1, 17)
     }
 
+    /// Bold Text turned on or off makes the page's fonts again, which the system makes bolder by
+    /// itself: made before, they stayed as they were.
+    @Test func thePageFollowsBoldText() {
+        let editor = EditorHarness("# Title\nText")
+        editor.textView.traitOverrides.legibilityWeight = .bold
+        editor.textView.layoutIfNeeded()
+        #expect(editor.controller.textSizes.isBold)
+        #expect(editor.controller.textSizes.body == TextSizes.standard.body)
+        editor.textView.traitOverrides.legibilityWeight = .regular
+        editor.textView.layoutIfNeeded()
+        #expect(editor.controller.textSizes == .standard)
+    }
+
     /// Scrolled down a long page, the line at the top stays at the top as the text grows, and
     /// as it shrinks again.
     @Test func aLongPageKeepsItsPlace() throws {

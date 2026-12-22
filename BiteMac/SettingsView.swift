@@ -29,6 +29,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     /// Back to the app that was in use, as Bite has no other window to be in. Bite gives it back
     /// by hiding: told to deactivate, it stayed active with nothing on screen.
     func windowWillClose(_ notification: Notification) {
+        NotificationCenter.default.post(name: .settingsWillClose, object: nil)
         if !NSApp.windows.contains(where: { $0.isVisible && $0.canBecomeKey && $0 !== window }) {
             NSApp.hide(nil)
         }
@@ -39,6 +40,13 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         makeWindow(store: store)
     }
     #endif
+}
+
+extension Notification.Name {
+    /// Settings is closing. Its window is kept for next time, views and all, so they aren't told
+    /// they've gone: a shortcut still being recorded stops on this, not to go on taking every key
+    /// Bite gets, with the shortcut itself held off.
+    static let settingsWillClose = Notification.Name("BiteSettingsWillClose")
 }
 
 extension NSWindow {
@@ -220,6 +228,7 @@ private struct ShortcutRecorder: View {
             }
         }
         .onDisappear(perform: stopRecording)
+        .onReceive(NotificationCenter.default.publisher(for: .settingsWillClose)) { _ in stopRecording() }
     }
 
     private func startRecording() {

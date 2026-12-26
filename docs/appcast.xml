@@ -3,22 +3,24 @@
     <channel>
         <title>Bite</title>
         <item>
-            <title>1.1.1</title>
-            <pubDate>Wed, 16 Dec 2026 12:57:03 +1300</pubDate>
-            <sparkle:version>16</sparkle:version>
-            <sparkle:shortVersionString>1.1.1</sparkle:shortVersionString>
+            <title>1.1.2</title>
+            <pubDate>Sun, 27 Dec 2026 09:11:01 +1300</pubDate>
+            <sparkle:version>17</sparkle:version>
+            <sparkle:shortVersionString>1.1.2</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
             <description><![CDATA[<!DOCTYPE html>
 <html>
 <head><meta charset="utf-8"><style>body { font: 13px -apple-system, sans-serif; margin: 12px 16px; } ul { padding-left: 18px; } li { margin: 4px 0; }</style></head>
 <body>
 <ul>
-<li>A Text Size slider in Settings makes the text on every page bigger or smaller, lists, to-dos and spacing included. While Bite is open, ⌘+, ⌘− and ⌘0 do the same.</li>
+<li>Opening a page from a widget, or with <code>bite open</code> in Terminal, brings that page up even if Bite wasn't running.</li>
+<li>With VoiceOver you can tick off to-dos, open links and hear which page you're on. Increase Contrast works too.</li>
+<li>Long pages are lighter to write on, and what you're composing with a Chinese, Japanese or Korean keyboard is kept when a change arrives from another device.</li>
 </ul>
 </body>
 </html>
 ]]></description>
-            <enclosure url="https://github.com/MarlinDiary/bite/releases/download/v1.1.1/Bite-1.1.1-16.zip" length="6814277" type="application/octet-stream" sparkle:edSignature="FZcJ91ygKTe3m6KzSGYrxUvforD+mTZzNyfzzuounfi9x+Qe9lW2OxhcP9GzCPFL0fI9r/ZNbz7CrBWfg0ueCA=="/>
+            <enclosure url="https://github.com/MarlinDiary/bite/releases/download/v1.1.2/Bite-1.1.2-17.zip" length="6943410" type="application/octet-stream" sparkle:edSignature="1V9uWHfGVkuaWvrPsH6UEwsK0tYQqrzgwEwereUrDfK5xXUPL9fU1G7zWP/r7+lkDH71IgltVHSlp1NFkwXmDw=="/>
         </item>
     </channel>
 </rss>

@@ -27,12 +27,17 @@ nonisolated final class SonioxSession: NSObject, URLSessionWebSocketDelegate, @u
     private var isFinishing = false
     private var isOver = false
     private var lastPending = ""
+    /// Puts Chinese in traditional characters, for someone who reads those.
+    private var traditional: TraditionalChinese?
+    private var spacing = WordSpacing()
 
     /// `configuration` is Soniox's, the first thing sent: the model, the audio's format, the
-    /// languages to expect, and what to hear the words against.
-    init(configuration: [String: Any]) {
+    /// languages to expect, and what to hear the words against. `writesTraditional`, Chinese comes
+    /// in traditional characters, which takes `enable_language_identification` in `configuration`.
+    init(configuration: [String: Any], writesTraditional: Bool = false) {
         let data = (try? JSONSerialization.data(withJSONObject: configuration)) ?? Data()
         self.configuration = String(decoding: data, as: UTF8.self)
+        traditional = writesTraditional ? TraditionalChinese() : nil
         (events, continuation) = AsyncStream.makeStream(of: Event.self)
         super.init()
     }
@@ -123,6 +128,7 @@ nonisolated final class SonioxSession: NSObject, URLSessionWebSocketDelegate, @u
         nonisolated struct Token: Decodable {
             let text: String
             let is_final: Bool
+            let language: String?
         }
 
         let tokens: [Token]?
@@ -141,13 +147,16 @@ nonisolated final class SonioxSession: NSObject, URLSessionWebSocketDelegate, @u
         var pending = ""
         // `<end>` marks where the speaker paused, `<fin>` where the words were made final on
         // request: neither is a word.
-        for token in response.tokens ?? [] where token.text != "<end>" && token.text != "<fin>" {
-            if token.is_final {
-                final += token.text
+        let words = (response.tokens ?? []).filter { $0.text != "<end>" && $0.text != "<fin>" }
+        let texts = traditional?.written(words.map { .init(text: $0.text, isFinal: $0.is_final, language: $0.language) }) ?? words.map(\.text)
+        for (word, text) in zip(words, texts) {
+            if word.is_final {
+                final += text
             } else {
-                pending += token.text
+                pending += text
             }
         }
+        (final, pending) = spacing.written(final: final, pending: pending)
         if !final.isEmpty || pending != lastPending {
             lastPending = pending
             continuation.yield(.words(final: final, pending: pending))

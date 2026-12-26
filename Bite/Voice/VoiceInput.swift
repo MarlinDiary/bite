@@ -115,7 +115,9 @@ final class VoiceInput {
             break
         }
         let editor = pager.controllers[page]
-        let session = SonioxSession(configuration: Self.configuration(heardAgainst: editor.text(limit: 2000)))
+        let readsTraditional = TraditionalChinese.isRead()
+        let session = SonioxSession(configuration: Self.configuration(heardAgainst: editor.text(limit: 2000), tellsLanguages: readsTraditional),
+                                    writesTraditional: readsTraditional)
         let meter = VoiceMeter()
         let capture = MicCapture { [weak self] audio in
             session.send(audio)
@@ -313,8 +315,9 @@ final class VoiceInput {
     }
 
     /// What Soniox is told first: the model, the audio's format, the languages to expect, and
-    /// `text`, the page, for names and words on it to be heard as written there.
-    private static func configuration(heardAgainst text: String) -> [String: Any] {
+    /// `text`, the page, for names and words on it to be heard as written there. `tellsLanguages`,
+    /// each word comes with the language it was said in.
+    private static func configuration(heardAgainst text: String, tellsLanguages: Bool) -> [String: Any] {
         var configuration: [String: Any] = [
             "model": "stt-rt-v5",
             "audio_format": "pcm_s16le",
@@ -325,6 +328,7 @@ final class VoiceInput {
             // next: less of the end of what's said is still being made out.
             "enable_endpoint_detection": true,
         ]
+        if tellsLanguages { configuration["enable_language_identification"] = true }
         if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             configuration["context"] = ["text": text]
         }

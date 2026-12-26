@@ -81,6 +81,7 @@ struct PageGlanceView: View {
     /// Ticks a to-do off, or on again, where the page is Bite's own rather than a widget's, as on
     /// the watch: at a tap anywhere on its line, the box alone being small for a finger there.
     var onTick: ((PageTick) -> Void)?
+    @Environment(\.widgetRenderingMode) private var renderingMode
 
     /// A line on its own, or quote or code lines in a row, which share one bar or one wash.
     private enum Part {
@@ -142,24 +143,48 @@ struct PageGlanceView: View {
         }
     }
 
+    @ViewBuilder
     private func column(_ parts: [Part]) -> some View {
-        PageColumn(safeBottom: safeBottom, contentEnd: contentEnd) {
-            ForEach(parts.indices, id: \.self) { index in
-                view(for: parts[index])
-                    .padding(.trailing, index == 0 ? firstPartTrailing : 0)
-                    .layoutValue(key: PartFit.self, value: fit(of: parts[index], after: index == 0 ? nil : parts[index - 1]))
+        if renderingMode == .fullColor {
+            PageColumn(safeBottom: safeBottom, contentEnd: contentEnd) {
+                rows(parts)
+                // What hides the rest: at once below a whole line, or a line going on under the
+                // bottom edge, fading out as it goes, eased as a scroll view's edge is.
+                Rectangle()
+                    .blendMode(.destinationOut)
+                    .layoutValue(key: Eraser.self, value: .cut)
+                LinearGradient(stops: PageColumn.fade, startPoint: .top, endPoint: .bottom)
+                    .blendMode(.destinationOut)
+                    .layoutValue(key: Eraser.self, value: .fade)
             }
-            // What hides the rest: at once below a whole line, or a line going on under the bottom
-            // edge, fading out as it goes, eased as a scroll view's edge is.
-            Rectangle()
-                .blendMode(.destinationOut)
-                .layoutValue(key: Eraser.self, value: .cut)
-            LinearGradient(stops: PageColumn.fade, startPoint: .top, endPoint: .bottom)
-                .blendMode(.destinationOut)
-                .layoutValue(key: Eraser.self, value: .fade)
+            .compositingGroup()
+            .clipped()
+        } else {
+            // Drawn in one colour, on a Clear or Tinted Home Screen, a widget erases nothing: the
+            // line going on under the edge was cut through by it. There a mask hides the rest, its
+            // lines laid out as the column's are, to know where they end, but not seen.
+            PageColumn(safeBottom: safeBottom, contentEnd: contentEnd) {
+                rows(parts)
+            }
+            .mask {
+                PageColumn(safeBottom: safeBottom, isMask: true) {
+                    rows(parts).opacity(0)
+                    Rectangle()
+                        .layoutValue(key: Eraser.self, value: .cut)
+                    LinearGradient(stops: PageColumn.fade.reversed().map { Gradient.Stop(color: $0.color, location: 1 - $0.location) },
+                                   startPoint: .top, endPoint: .bottom)
+                        .layoutValue(key: Eraser.self, value: .fade)
+                }
+            }
         }
-        .compositingGroup()
-        .clipped()
+    }
+
+    private func rows(_ parts: [Part]) -> some View {
+        ForEach(parts.indices, id: \.self) { index in
+            view(for: parts[index])
+                .padding(.trailing, index == 0 ? firstPartTrailing : 0)
+                .layoutValue(key: PartFit.self, value: fit(of: parts[index], after: index == 0 ? nil : parts[index - 1]))
+        }
     }
 
     // MARK: Parts
@@ -417,6 +442,8 @@ nonisolated struct PageColumn: Layout {
     var safeBottom: CGFloat = 0
     /// Told how far down from its top the parts that show end, whole.
     var contentEnd: ContentEnd?
+    /// Whether it's a mask over such a column: what would erase the rest shows the lines above it.
+    var isMask = false
 
     /// The fade over the line going under the edge: smoothstep, nothing hidden at its top and all of
     /// it at the edge, where a straight ramp made a seam at either end.
@@ -459,7 +486,13 @@ nonisolated struct PageColumn: Layout {
         contentEnd?.height = y - bounds.minY
         for eraser in subviews {
             guard let kind = eraser[Eraser.self] else { continue }
-            if let erase, (kind == .fade) == erase.fades {
+            if isMask, kind == .cut {
+                // Half a point into the fade, which hides next to nothing there yet: edge to edge,
+                // the two left a paler row between them.
+                let bottom = erase.map { $0.top + ($0.fades ? 0.5 : 0) } ?? bounds.maxY
+                eraser.place(at: bounds.origin, anchor: .topLeading,
+                             proposal: ProposedViewSize(width: bounds.width, height: bottom - bounds.minY))
+            } else if let erase, (kind == .fade) == erase.fades {
                 eraser.place(at: CGPoint(x: bounds.minX, y: erase.top), anchor: .topLeading,
                              proposal: ProposedViewSize(width: bounds.width, height: bounds.maxY - erase.top))
             } else {
@@ -492,16 +525,20 @@ struct Checkbox: View {
     let ink: DotColor
     let size: CGFloat
     let scale: CGFloat
+    @Environment(\.widgetRenderingMode) private var renderingMode
 
     var body: some View {
         Group {
-            if isChecked {
+            if isChecked, renderingMode == .fullColor {
                 RoundedRectangle(cornerRadius: 5.5 * scale)
                     .fill(ink.color)
                     .overlay {
                         Tick()
-                            .stroke(.white, style: StrokeStyle(lineWidth: 2.1 * scale, lineCap: .round, lineJoin: .round))
+                            .stroke(.white, style: Self.pen(scale))
                     }
+            } else if isChecked {
+                TickCutOut(scale: scale)
+                    .fill(ink.color)
             } else {
                 RoundedRectangle(cornerRadius: 5 * scale)
                     .inset(by: 0.8 * scale)
@@ -510,6 +547,22 @@ struct Checkbox: View {
         }
         .frame(width: size, height: size)
         .widgetAccentable()
+    }
+
+    nonisolated private static func pen(_ scale: CGFloat) -> StrokeStyle {
+        StrokeStyle(lineWidth: 2.1 * scale, lineCap: .round, lineJoin: .round)
+    }
+
+    /// The box with its tick cut out of it. Where a widget is drawn in one colour, on a Clear or
+    /// Tinted Home Screen, the Lock Screen or a tinted watch face, the white tick on its box was a
+    /// plain square.
+    nonisolated private struct TickCutOut: Shape {
+        let scale: CGFloat
+
+        func path(in rect: CGRect) -> Path {
+            RoundedRectangle(cornerRadius: 5.5 * scale).path(in: rect)
+                .subtracting(Tick().path(in: rect).strokedPath(Checkbox.pen(scale)))
+        }
     }
 
     nonisolated private struct Tick: Shape {

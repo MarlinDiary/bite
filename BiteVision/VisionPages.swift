@@ -73,9 +73,14 @@ enum VisionDot {
     static func image(ink: DotColor, isSelected: Bool, colorScheme: ColorScheme, scale: CGFloat) -> UIImage {
         let key = "\(ink.name)-\(isSelected)-\(colorScheme)-\(scale)"
         if let image = drawn[key] { return image }
+        // Finer than the display's own scale: a window near by is drawn larger than that, and the
+        // dots were soft beside its text. And with a pixel of air round it: drawn up to the
+        // picture's edge, a dot's rim was cut flat there on all four sides.
+        let fine = scale * 3
         let renderer = ImageRenderer(content: DotIndicator(ink: ink, isSelected: isSelected)
+            .padding(1 / fine)
             .environment(\.colorScheme, colorScheme))
-        renderer.scale = scale
+        renderer.scale = fine
         let image = (renderer.uiImage ?? UIImage()).withRenderingMode(.alwaysOriginal)
         drawn[key] = image
         return image

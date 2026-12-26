@@ -74,6 +74,26 @@ struct LineMarkTests {
         }
     }
 
+    /// The room kept clear of the status bar's glyphs goes once the system tells where they are, as
+    /// iPhone Duo unfolds: the lines are laid out again, and their marks and the code blocks with
+    /// them. The page had every bullet, checkbox and quote bar but its first missing, until it was
+    /// next laid out (2026-12-26). While typing, the way to the caret laid the lines out anyway.
+    @Test(arguments: [false, true]) func theMarksFollowLinesGivenTheirWholeWidthBack(betweenLayouts: Bool) throws {
+        let editor = EditorHarness("Title\n- a\n1. b\n- [ ] c\n> d\n```\ncode\n```\n---\nplain")
+        editor.endEditing()
+        let textView = editor.textView
+        textView.layoutIfNeeded()
+        let marks = textView.lineMarkFramesForTesting, blocks = textView.codeBackgroundsForTesting
+        try #require(marks.count == 5 && blocks.count == 1)
+        textView.textContainer.exclusionPaths = [UIBezierPath(rect: CGRect(x: 120, y: 0, width: 400, height: 60))]
+        textView.textLayoutManager?.textViewportLayoutController.layoutViewport()
+        if betweenLayouts { textView.safeAreaInsetsDidChange() } else { textView.setNeedsLayout() }
+        textView.layoutIfNeeded()
+        #expect(textView.textContainer.exclusionPaths.isEmpty)
+        #expect(textView.lineMarkFramesForTesting == marks)
+        #expect(textView.codeBackgroundsForTesting == blocks)
+    }
+
     /// Lines put in above a mark's line move the mark down with it.
     @Test func aMarkFollowsItsLine() throws {
         let editor = EditorHarness("- [ ] task")

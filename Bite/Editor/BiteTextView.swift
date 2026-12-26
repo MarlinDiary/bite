@@ -402,12 +402,16 @@ final class BiteTextView: UITextView {
         super.layoutSubviews()
         // SwiftUI hosts this view edge to edge, so its own safe area is zero; the window's isn't.
         let width = textContainer.size.width
+        let keptClear = textContainer.exclusionPaths.map(\.bounds)
         updateInsets()
         // New insets, as an iPad's window is made narrower or wider, leave the lines to be laid
         // out again, by UIKit later in the frame: laid out now, for the code blocks and the lines'
         // marks below to follow them. Drawn first, a code block's background ran on down the page,
         // as if the block went on past the screen, until the page was next laid out (2026-10-09).
-        if textContainer.size.width != width {
+        // The same as the room kept clear of the status bar's glyphs comes or goes, at the same
+        // width: iPhone Duo unfolding has it until the system tells where they are, and as it went
+        // every bullet, checkbox and quote bar but the page's first was left out (2026-12-26).
+        if textContainer.size.width != width || textContainer.exclusionPaths.map(\.bounds) != keptClear {
             textLayoutManager?.textViewportLayoutController.layoutViewport()
         }
         keepEndInView()

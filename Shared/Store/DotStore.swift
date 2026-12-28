@@ -31,6 +31,9 @@ final class DotStore {
     /// Whether the pages were made just now, Bite opening for the first time: its welcome shows
     /// then (see `Welcome`).
     @ObservationIgnored let isFirstLaunch: Bool
+    /// Whether there are pages that can't be read: nothing can, before the device has been unlocked
+    /// for the first time since it was started. They only look empty here, and this store is no good.
+    @ObservationIgnored let isUnreadable: Bool
     @ObservationIgnored private let folder: URL
     @ObservationIgnored private var unsaved: Set<Int> = []
     @ObservationIgnored private var saveTask: Task<Void, Never>?
@@ -121,10 +124,15 @@ final class DotStore {
         self.folder = folder
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let isFirstLaunch = !FileManager.default.fileExists(atPath: Self.fileURL(for: 0, in: folder).path(percentEncoded: false))
+        var isUnreadable = false
         let markdown = (0..<DotPalette.count).map { dot in
-            isFirstLaunch
-                ? SampleContent.markdown(for: dot)
-                : (try? String(contentsOf: Self.fileURL(for: dot, in: folder), encoding: .utf8)) ?? ""
+            guard !isFirstLaunch else { return SampleContent.markdown(for: dot) }
+            do {
+                return try String(contentsOf: Self.fileURL(for: dot, in: folder), encoding: .utf8)
+            } catch {
+                if (error as? CocoaError)?.code == .fileReadNoPermission { isUnreadable = true }
+                return ""
+            }
         }
         self.markdown = markdown
         isEmpty = markdown.map(Self.isBlank)
@@ -137,6 +145,7 @@ final class DotStore {
         keepsSelection = folder == Self.defaultFolder
         selection = keepsSelection ? min(max(UserDefaults.standard.integer(forKey: Self.selectionKey), 0), DotPalette.count - 1) : 0
         self.isFirstLaunch = isFirstLaunch
+        self.isUnreadable = isUnreadable
         if isFirstLaunch {
             unsaved = Set(0..<DotPalette.count)
             saveNow()

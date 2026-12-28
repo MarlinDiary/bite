@@ -89,6 +89,9 @@ struct BiteApp: App {
 /// background, and hands iCloud's pushes to the sync.
 final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        // Launched in the background, the device not unlocked yet since it was started. Left running,
+        // Bite would have seven empty pages once it's opened, and save over the person's own.
+        if !application.isProtectedDataAvailable, SceneDelegate.store?.isUnreadable == true { exit(0) }
         if PageSync.runsHere {
             BackgroundSync.register()
             PageSync.shared?.start()

@@ -272,3 +272,26 @@ extension BiteTextView {
     }
 }
 #endif
+
+/// A page in an editor and in the store, which tell each other of changes as in Bite.
+@MainActor
+final class PageTrial {
+    let editor: EditorHarness
+    let store: DotStore
+    private let folder = FileManager.default.temporaryDirectory.appending(path: "page-\(UUID().uuidString)", directoryHint: .isDirectory)
+
+    init(_ markdown: String) {
+        let store = DotStore(folder: folder)
+        store.update(dot: 0, markdown: markdown)
+        let editor = EditorHarness(markdown)
+        self.store = store
+        self.editor = editor
+        editor.controller.onChange = { store.update(dot: 0, markdown: $0) }
+        store.reportPendingEdits = { [weak controller = editor.controller] in controller?.reportPendingChange() }
+        store.applyInEditor = { [weak controller = editor.controller] _, markdown in controller?.applyRemote(markdown: markdown) }
+    }
+
+    deinit {
+        try? FileManager.default.removeItem(at: folder)
+    }
+}

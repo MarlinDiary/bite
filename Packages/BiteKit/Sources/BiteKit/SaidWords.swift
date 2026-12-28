@@ -14,10 +14,11 @@ public enum SaidWords {
     /// with them or not before Bite was closed. What's missing goes on right after the words before
     /// it, in place of `unsure` if that comes next there: words left on the page as they were still
     /// being made out. `next` are the ones being made out now, to come after them. With the words
-    /// before it gone from the page, or changed, it goes on a line of its own at the page's end. The
-    /// same Markdown when nothing's missing.
+    /// before it gone from the page, or changed, it goes on a line of its own at the page's end. Nothing
+    /// of several recordings may be there yet but the same `unsure`: `later` of them, made after this
+    /// one, have theirs further down. The same Markdown when nothing's missing.
     public static func markdown(_ markdown: String, having words: [String], fresh: Int,
-                                inPlaceOf unsure: String = "", followedBy next: String = "") -> String {
+                                inPlaceOf unsure: String = "", followedBy next: String = "", before later: Int = 0) -> String {
         // One line, as they're written while they're said.
         let words = words.map { $0.replacingOccurrences(of: "\n", with: " ") }
         let old = words.count - min(max(0, fresh), words.count)
@@ -26,7 +27,7 @@ public enum SaidWords {
         var blocks = MarkdownParser.parse(markdown).blocks
         let page = blocks.map(\.text).joined(separator: "\n") as NSString
         if let place = place(after: words[..<old].joined(), on: page, for: new, inPlaceOf: unsure, followedBy: next)
-            ?? placeOnItsOwn(on: page, for: new, inPlaceOf: unsure, followedBy: next, isFirst: old == 0) {
+            ?? placeOnItsOwn(on: page, for: new, inPlaceOf: unsure, followedBy: next, isFirst: old == 0, before: later) {
             guard place.range.length > 0 || !place.text.isEmpty else { return markdown }
             let start = lineRange(at: place.range.location, on: page).location
             let index = page.substring(to: place.range.location).count { $0 == "\n" }
@@ -107,13 +108,22 @@ public enum SaidWords {
     /// Where words go with none before them on the page: where `unsure` is, or, as the first ones of
     /// all, after those of them that are there.
     private static func placeOnItsOwn(on page: NSString, for words: [String], inPlaceOf unsure: String, followedBy next: String,
-                                      isFirst: Bool) -> Place? {
-        func last(_ text: String) -> NSRange? {
+                                      isFirst: Bool, before later: Int) -> Place? {
+        /// Where `text` is, the last place but `later`. The first words of all began a line, and those
+        /// after them didn't, which tells them from the same on another line, as three dots may be. The
+        /// dots may have been typed on after since.
+        func last(_ text: String, but later: Int = 0) -> NSRange? {
             let text = text.trimmingCharacters(in: .whitespaces)
-            return places(of: text, on: page).first { text.count >= shortest || isBlank(remainder(from: NSMaxRange($0), on: page)) }
+            let places = places(of: text, on: page)
+            let found = places.filter { text.count >= shortest || isBlank(remainder(from: NSMaxRange($0), on: page)) }
+            func isOwn(_ range: NSRange) -> Bool {
+                (lineRange(at: range.location, on: page).location == range.location) == isFirst
+            }
+            let own = found.filter(isOwn), typedOn = isFirst && text == "…" ? places.filter(isOwn) : []
+            return own.dropFirst(later).first ?? typedOn.dropFirst(later).first ?? own.last ?? typedOn.last ?? found.first
         }
         if !unsure.isEmpty {
-            return last(unsure).map { Place(range: $0, text: (words.joined() + next).trimmingCharacters(in: .whitespaces)) }
+            return last(unsure, but: later).map { Place(range: $0, text: (words.joined() + next).trimmingCharacters(in: .whitespaces)) }
         }
         guard isFirst else { return nil }
         for count in stride(from: words.count, to: 0, by: -1) {

@@ -41,6 +41,26 @@ struct TextMergeTests {
         #expect(merge(["a"], ["a", "mine"], ["a", "theirs"]) == ["a", "mine", "theirs"])
     }
 
+    /// Asked to, it puts the two together, if each changed another part of the line.
+    @Test func withinLinesBothChangesGoIn() {
+        func merge(_ base: String, _ local: String, _ remote: String) -> String {
+            TextMerge.merge(base: "a\n\(base)\nc", local: "a\n\(local)\nc", remote: "a\n\(remote)\nc", withinLines: true)
+                .replacing("a\n", with: "", maxReplacements: 1).replacing("\nc", with: "")
+        }
+        #expect(merge("We meet at …，你shij", "We meet at …，你世界", "We meet at the station，你shij") == "We meet at the station，你世界")
+        #expect(merge("- [ ] milk", "- [x] milk", "- [ ] milk and eggs") == "- [x] milk and eggs")
+        #expect(merge("milk", "", "milk and eggs") == " and eggs")
+        // At the same place, what's come goes first, and after what's been typed before it.
+        #expect(merge("Said", "Said, typed", "Said so") == "Said so, typed")
+        #expect(merge("Said …", "Said, typed …", "Said so") == "Said, typed so")
+        // The same part of it changed, both are kept.
+        #expect(merge("one", "two", "three") == "two\nthree")
+        #expect(merge("milk", "oat milk", "goat milk") == "goat oat milk")
+        // Several lines, or another number of them.
+        #expect(merge("b1\nb2", "B1\nb2!", "b1?\nB2") == "B1?\nB2!")
+        #expect(merge("b", "b!\nnew", "B") == "b!\nnew\nB")
+    }
+
     /// A line deleted on one device and changed on the other stays, changed.
     @Test func aChangeOutlivesADeletion() {
         #expect(merge(["a", "b", "c"], ["a", "c"], ["a", "b!", "c"]) == ["a", "b!", "c"])

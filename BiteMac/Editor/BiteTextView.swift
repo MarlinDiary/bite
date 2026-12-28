@@ -107,11 +107,6 @@ final class BiteTextView: NSTextView {
         hasMarkedText()
     }
 
-    /// The text an input method is still composing, if any.
-    var composingRange: NSRange? {
-        hasMarkedText() ? markedRange() : nil
-    }
-
     var isFirstResponder: Bool {
         window?.firstResponder === self
     }

@@ -218,10 +218,12 @@ final class PageWindows {
 
     /// A page's typing as its editor reports it, which changed the store: the other windows'
     /// editors for the page take it in as another device's change comes, the caret staying where
-    /// it was.
-    func pageChanged(_ dot: Int, markdown: String, in pager: DotPagerCoordinator) {
+    /// it was. The page is read from the store for each, as one of them may have had something new
+    /// too, and reported that with it.
+    func pageChanged(_ dot: Int, in pager: DotPagerCoordinator) {
+        guard let store else { return }
         for window in all where window.pager !== pager {
-            window.pager?.controllers[dot].applyRemote(markdown: markdown)
+            window.pager?.controllers[dot].applyRemote(markdown: store.markdown[dot])
         }
         updateTitles(showing: dot)
     }
@@ -230,10 +232,10 @@ final class PageWindows {
         store.reportPendingEdits = { [weak self] in
             self?.all.forEach { $0.pager?.controllers.forEach { $0.reportPendingChange() } }
         }
-        store.applyInEditor = { [weak self] dot, markdown in
-            guard let self else { return }
+        store.applyInEditor = { [weak self, weak store] dot, _ in
+            guard let self, let store else { return }
             for window in self.all {
-                window.pager?.controllers[dot].applyRemote(markdown: markdown)
+                window.pager?.controllers[dot].applyRemote(markdown: store.markdown[dot])
                 window.pager?.prewarmLinks(on: dot, again: true)
             }
             self.updateTitles(showing: dot)

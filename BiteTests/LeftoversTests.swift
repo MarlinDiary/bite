@@ -55,6 +55,23 @@ struct LeftoversTests {
         #expect(trial.kept.isEmpty)
     }
 
+    /// Several said on one page with no network, nothing on it of any yet but three dots each: the words
+    /// of each come where its own are, whatever's been typed there since.
+    @Test func severalOnAPageEachComeWhereTheyWereSaid() async {
+        let trial = Trial("one two three", page: "So then …\n…\nMilk\n…\n- [ ] Eggs …\n…", seconds: 3, began: .now.addingTimeInterval(-300))
+        trial.addAnother("four five", began: .now.addingTimeInterval(-200))
+        trial.addAnother("six seven eight", began: .now.addingTimeInterval(-100))
+        // On another page, it has no part in it.
+        trial.addAnother("nine", page: 3, began: .now.addingTimeInterval(-50))
+        trial.store.update(dot: 3, markdown: "…")
+        #expect(trial.kept.count == 4)
+        for sound in trial.kept { sound.note.unsure = "…" }
+        await trial.goOn()
+        #expect(trial.page == "So then …\none two three\nMilk\nfour five\n- [ ] Eggs …\nsix seven eight")
+        #expect(trial.store.currentMarkdown(dot: 3).trimmingCharacters(in: .newlines) == "nine")
+        #expect(trial.kept.isEmpty)
+    }
+
     /// The hour's used: not asked for again till there's more.
     @Test func withTheHourUsedItWaitsForMore() async throws {
         let trial = Trial("one two three four", page: "one", seconds: 4)
@@ -139,10 +156,11 @@ struct LeftoversTests {
     }
 }
 
-/// A recording that's been left, on a page of a store of its own.
+/// A recording that's been left, or several, on a page of a store of its own.
 @MainActor
 private final class Trial {
     let spoken: SpokenTrial
+    private var others: [SpokenTrial] = []
     private(set) var store: DotStore
     private(set) var leftovers: Leftovers
     private let pages = FileManager.default.temporaryDirectory.appending(path: "pages-\(UUID().uuidString)", directoryHint: .isDirectory)
@@ -158,6 +176,17 @@ private final class Trial {
         store = DotStore(folder: pages)
         store.update(dot: 2, markdown: page)
         leftovers = Leftovers(folder: spoken.folder) { _, _ in spoken.source }
+        leftovers.store = store
+    }
+
+    /// Another one left, said later, a word a second.
+    func addAnother(_ words: String, page: Int = 2, began: Date) {
+        let other = SpokenTrial(words, page: page, began: began, in: spoken.folder)
+        other.sound.append(Data(count: other.said.count * 32000))
+        others.append(other)
+        leftovers = Leftovers(folder: spoken.folder) { [spoken, others] sound, _ in
+            (others.first { $0.sound.name == sound.name } ?? spoken).source
+        }
         leftovers.store = store
     }
 
@@ -188,7 +217,7 @@ private final class Trial {
         leftovers.goOn()
         for _ in 0..<200 where !kept.isEmpty {
             await spoken.settle()
-            for stream in spoken.running { await stream.hearAll() }
+            for stream in spoken.running + others.flatMap(\.running) { await stream.hearAll() }
             try? await Task.sleep(for: .milliseconds(2))
         }
     }

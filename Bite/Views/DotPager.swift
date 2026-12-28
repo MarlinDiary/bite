@@ -1061,7 +1061,7 @@ extension DotPagerCoordinator {
             controller.onChange = { [weak self] markdown in
                 let changed = store.markdown[dot] != markdown
                 store.update(dot: dot, markdown: markdown)
-                if changed, let self { PageWindows.shared.pageChanged(dot, markdown: markdown, in: self) }
+                if changed, let self { PageWindows.shared.pageChanged(dot, in: self) }
             }
             controller.onEmptyChange = { isEmpty in
                 store.update(dot: dot, isEmpty: isEmpty)

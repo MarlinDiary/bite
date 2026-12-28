@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import BiteKit
 
@@ -117,5 +118,34 @@ struct SaidWordsTests {
         // The words before them changed, but not they.
         #expect(markdown("We meet at ten, then take the bow", having: said + [" then", " take", " the", " boat"], fresh: 4, inPlaceOf: " then take the bow")
             == "We meet at ten, then take the boat")
+    }
+
+    /// Said with no network, all there is of them is three dots on a line of their own: not the ones a
+    /// line of the person's ends with, further down as it may be.
+    @Test func theFirstOnesTakeThePlaceOfDotsOfTheirOwn() {
+        #expect(markdown("Notes\n…\nThen, who knows …", having: ["Hello", " world"], fresh: 2, inPlaceOf: "…") == "Notes\nHello world\nThen, who knows …")
+        #expect(markdown("- [ ] …\nMilk …", having: ["Eggs"], fresh: 1, inPlaceOf: "…") == "- [ ] Eggs\nMilk …")
+        // Something written before them since, on their line.
+        #expect(markdown("Notes\nSaid: …\nMilk", having: ["Hello", " world"], fresh: 2, inPlaceOf: "…") == "Notes\nSaid: Hello world\nMilk")
+        // Those that come after others, changed since, aren't on a line of their own.
+        #expect(markdown("We'll meet at ten, …\n…", having: said + [" then", " take"], fresh: 2, inPlaceOf: " …") == "We'll meet at ten, then take\n…")
+        // Typed on after since, unless there are others that weren't.
+        #expect(markdown("Notes\n…, and a hat", having: ["Hello", " world"], fresh: 2, inPlaceOf: "…") == "Notes\nHello world, and a hat")
+        #expect(markdown("Notes\n…\n…so what", having: ["Hello", " world"], fresh: 2, inPlaceOf: "…") == "Notes\nHello world\n…so what")
+    }
+
+    /// Several recordings of the kind on a page: the dots of those made later come after.
+    @Test func dotsOfLaterOnesAreLeftToThem() {
+        func markdown(_ page: String, before later: Int) -> String {
+            SaidWords.markdown(page, having: ["Hello", " world"], fresh: 2, inPlaceOf: "…", before: later).trimmingCharacters(in: .newlines)
+        }
+        #expect(markdown("…\nNotes\n…\nMilk\n…\n…", before: 2) == "…\nNotes\nHello world\nMilk\n…\n…")
+        #expect(markdown("…\nNotes\n…\nMilk\n…\n…", before: 0) == "…\nNotes\n…\nMilk\n…\nHello world")
+        // One of them's been typed on after.
+        #expect(markdown("…, he said\n…", before: 1) == "Hello world, he said\n…")
+        #expect(markdown("…\n…, he said", before: 1) == "Hello world\n…, he said")
+        // One of them's been deleted.
+        #expect(markdown("Notes\n…\n…", before: 2) == "Notes\nHello world\n…")
+        #expect(markdown("Notes", before: 2) == "Notes\nHello world")
     }
 }

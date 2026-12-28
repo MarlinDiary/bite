@@ -840,13 +840,6 @@ final class BiteTextView: UITextView {
         markedTextRange != nil
     }
 
-    /// The text an input method is still composing, if any.
-    var composingRange: NSRange? {
-        markedTextRange.map {
-            NSRange(location: offset(from: beginningOfDocument, to: $0.start), length: offset(from: $0.start, to: $0.end))
-        }
-    }
-
     /// Spelling is checked only if Settings says so, and never in code.
     private var checkedSpelling: UITextSpellCheckingType {
         Preferences.checksSpelling && !isTypingCode ? .yes : .no

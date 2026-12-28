@@ -427,29 +427,46 @@ final class VoiceInput {
             }
             return
         }
-        if let editor = recording.editor, !editor.holdsBackWords {
-            if !isWritten { recording.sound.note.unsure = editor.wordsBeingMadeOut }
+        Self.leave(recording.sound, in: recording.editor, isWritten: isWritten, isNothing: isNothing(recording), store: Leftovers.shared.store)
+        close(recording, isWritten: isWritten)
+    }
+
+    /// Leaves on its page what's been written of a recording that's over: with the words still being
+    /// made out, as they were heard last, whose place those heard for good take later (see
+    /// `Leftovers`), or, `isNothing`, without the dots that say there's more to come.
+    static func leave(_ sound: KeptSound, in editor: EditorController?, isWritten: Bool, isNothing: Bool, store: DotStore?) {
+        if isNothing { editor?.dictate("", pending: "") }
+        if let editor, !editor.holdsBackWords {
+            if !isWritten { sound.note.unsure = editor.wordsBeingMadeOut }
             editor.settleDictation()
             editor.endDictation()
-        } else {
-            // Words the page can't take yet, an input method composing on it, go on it from
-            // outside, which waits for that; so do the last ones of a window that's closed.
-            recording.editor?.endDictation()
-            if let store = Leftovers.shared.store { Leftovers.write(recording.sound, to: store) }
+            return
         }
-        close(recording, isWritten: isWritten)
+        // Words the page can't take yet, an input method composing on it, go on it from outside, which
+        // waits for that, in place of those being made out that are there. So do the last ones of a
+        // window that's closed.
+        var unsure = ""
+        if let editor {
+            if !isWritten { unsure = editor.wordsHeardLast }
+            sound.note.unsure = editor.wordsBeingMadeOut
+            editor.endDictation()
+        }
+        if let store { Leftovers.write(sound, followedBy: unsure, to: store) }
+    }
+
+    /// Whether nothing much was said, and it can't be written before long: it's let go of.
+    private func isNothing(_ recording: Recording) -> Bool {
+        let sound = recording.sound
+        return sound.note.last.isEmpty && sound.length < 5 && (recording.writer.refusal != nil || sound.note.waitsTill != nil)
     }
 
     private func close(_ recording: Recording, isWritten: Bool) {
         saver?()
         let writer = recording.writer
         writer.saved()
-        // Nothing much said, and it can't be written before long: it's let go of.
-        let isNothing = recording.sound.note.last.isEmpty && recording.sound.length < 5
-            && (writer.refusal != nil || recording.sound.note.waitsTill != nil)
         VoiceAllowance.report(with: recording.relay)
         phase = .idle
-        if isWritten || recording.isLetGo || isNothing {
+        if isWritten || recording.isLetGo || isNothing(recording) {
             writer.cancel()
             recording.sound.delete()
             // One from before had to wait for this one.

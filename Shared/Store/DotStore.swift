@@ -253,10 +253,10 @@ final class DotStore {
     /// Writes words said into a page that come to it late, where they'd have gone (see `SaidWords`),
     /// as `add` adds. Says whether the page changed.
     @discardableResult
-    func takeSaid(_ words: [String], fresh: Int, inPlaceOf unsure: String, followedBy next: String, on dot: Int) -> Bool {
+    func takeSaid(_ words: [String], fresh: Int, inPlaceOf unsure: String, followedBy next: String, before later: Int = 0, on dot: Int) -> Bool {
         guard markdown.indices.contains(dot) else { return false }
         reportPendingEdits()
-        return takeIn(SaidWords.markdown(markdown[dot], having: words, fresh: fresh, inPlaceOf: unsure, followedBy: next), on: dot)
+        return takeIn(SaidWords.markdown(markdown[dot], having: words, fresh: fresh, inPlaceOf: unsure, followedBy: next, before: later), on: dot)
     }
 
     /// A change made outside the editors, from Siri or a widget: into the editor as another

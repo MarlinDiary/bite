@@ -60,7 +60,8 @@ final class Leftovers {
             writer.tryNow()
             return
         }
-        for sound in KeptSound.all(in: folder) {
+        let sounds = KeptSound.all(in: folder)
+        for sound in sounds {
             if sound.note.began.timeIntervalSinceNow < -Self.longestKept {
                 sound.delete()
                 continue
@@ -74,7 +75,11 @@ final class Leftovers {
             if let time = sound.note.waitsTill, time > .now { continue }
             guard let source = source(sound, store) else { return }
             VoiceLog.note("\(Int(sound.left)) seconds are left to write of a recording")
-            write(with: SoundWriter(sound: sound, writesTraditional: TraditionalChinese.isRead(), source: source))
+            // Those after it on its page with nothing there yet but the same three dots.
+            let later = sounds.map(\.note).count {
+                $0.page == sound.note.page && $0.began > sound.note.began && $0.last.isEmpty && $0.unsure == sound.note.unsure
+            }
+            write(with: SoundWriter(sound: sound, writesTraditional: TraditionalChinese.isRead(), source: source), before: later)
             return
         }
     }
@@ -102,20 +107,21 @@ final class Leftovers {
         for sound in KeptSound.all(in: folder) { sound.delete() }
     }
 
-    private func write(with writer: SoundWriter) {
+    /// `later`, as `SaidWords` has it.
+    private func write(with writer: SoundWriter, before later: Int = 0) {
         self.writer = writer
         let sound = writer.sound
         writer.onWords = { [weak self] words, unsure in
             // Not for every word that's made out anew: the page is saved, and sent up, each time.
             guard !words.isEmpty, let store = self?.store else { return }
-            Self.write(sound, followedBy: unsure, to: store)
+            Self.write(sound, followedBy: unsure, before: later, to: store)
             self?.writer?.saved()
         }
         writer.isHeldBack = { false }
         writer.onEnd = { [weak self] in
             VoiceLog.note("All of a recording is written")
             // What was still being made out, and was no word after all.
-            if let store = self?.store { Self.write(sound, to: store) }
+            if let store = self?.store { Self.write(sound, before: later, to: store) }
             sound.delete()
             self?.finish()
         }
@@ -148,10 +154,10 @@ final class Leftovers {
 
     /// Has the page have all the words of `sound` heard for good so far, and after them `unsure`,
     /// those being made out, in place of the ones that were. Done again, it changes nothing.
-    static func write(_ sound: KeptSound, followedBy unsure: String = "", to store: DotStore) {
+    static func write(_ sound: KeptSound, followedBy unsure: String = "", before later: Int = 0, to store: DotStore) {
         let note = sound.note
         guard note.fresh > 0 || note.unsure != unsure else { return }
-        store.takeSaid(note.last.map(\.text), fresh: note.fresh, inPlaceOf: note.unsure, followedBy: unsure, on: note.page)
+        store.takeSaid(note.last.map(\.text), fresh: note.fresh, inPlaceOf: note.unsure, followedBy: unsure, before: later, on: note.page)
         var written = sound.note
         written.fresh = 0
         written.unsure = unsure

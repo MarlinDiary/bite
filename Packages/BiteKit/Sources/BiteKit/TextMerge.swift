@@ -2,8 +2,12 @@
 /// edits started from. Lines only one side changed take that side's change. Where both sides
 /// changed the same lines differently, both versions are kept, this device's first, so nothing
 /// typed on either is lost.
+///
+/// `withinLines`, a line each side changed another part of gets both changes instead: for a page
+/// changed on one device, as by words said that come to the line being typed on. Two devices'
+/// versions of a line, written apart, may make no sense put together.
 public enum TextMerge {
-    public static func merge(base: String, local: String, remote: String) -> String {
+    public static func merge(base: String, local: String, remote: String, withinLines: Bool = false) -> String {
         if local == remote || remote == base { return local }
         if local == base { return remote }
         let base = lines(base)
@@ -32,6 +36,8 @@ public enum TextMerge {
                 merged += mine
             } else if !group.contains(where: \.isLocal) {
                 merged += theirs
+            } else if withinLines, let both = joined(base[start..<end], mine, theirs) {
+                merged += both
             } else {
                 merged += mine
                 if theirs != mine { merged += theirs }
@@ -87,6 +93,40 @@ public enum TextMerge {
         }
         lines += base[position..<range.upperBound]
         return lines
+    }
+
+    /// As many lines as there were, with what each side changed in them, or nil if there aren't, or
+    /// both changed the same part of one.
+    private static func joined(_ base: ArraySlice<Substring>, _ mine: [Substring], _ theirs: [Substring]) -> [Substring]? {
+        guard mine.count == base.count, theirs.count == base.count else { return nil }
+        var lines: [Substring] = []
+        for (index, line) in base.enumerated() {
+            guard let both = joined(line, mine[index], theirs[index]) else { return nil }
+            lines.append(both)
+        }
+        return lines
+    }
+
+    /// Put in at the same place, theirs goes first: words said, before what's been typed after them.
+    private static func joined(_ base: Substring, _ mine: Substring, _ theirs: Substring) -> Substring? {
+        if mine == base || mine == theirs { return theirs }
+        if theirs == base { return mine }
+        let line = Array(base)
+        let here = change(in: line, to: Array(mine)), there = change(in: line, to: Array(theirs))
+        let isAfter = there.range.upperBound <= here.range.lowerBound
+        guard isAfter || here.range.upperBound <= there.range.lowerBound else { return nil }
+        let (first, second) = isAfter ? (there, here) : (here, there)
+        return Substring(line[..<first.range.lowerBound] + first.text + line[first.range.upperBound..<second.range.lowerBound]
+            + second.text + line[second.range.upperBound...])
+    }
+
+    /// The part of `line` that's another in `side`, and what's there instead.
+    private static func change(in line: [Character], to side: [Character]) -> (range: Range<Int>, text: ArraySlice<Character>) {
+        var start = 0
+        while start < line.count, start < side.count, line[start] == side[start] { start += 1 }
+        var end = 0
+        while end < min(line.count, side.count) - start, line[line.count - 1 - end] == side[side.count - 1 - end] { end += 1 }
+        return (start..<line.count - end, side[start..<side.count - end])
     }
 
     private static func lines(_ text: String) -> [Substring] {

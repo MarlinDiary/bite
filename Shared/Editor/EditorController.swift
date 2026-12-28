@@ -128,6 +128,7 @@ final class EditorController: NSObject, EditorTextViewDelegate {
         // And a link shown as it was being typed, and another device's change waiting for it.
         linkPreview = nil
         waitingRemote = nil
+        stored = markdown
         // What's loaded replaces anything still waiting to be reported, say after Clear, and
         // any report still being worked out.
         pendingReport?.cancel()
@@ -159,17 +160,30 @@ final class EditorController: NSObject, EditorTextViewDelegate {
     /// Set when a page is loaded, until its caret is first placed.
     private var caretGoesToEnd = false
 
-    /// Takes in the page as another device changed it. Only the lines that differ are replaced,
-    /// so the caret stays on the text it was on, and the page doesn't scroll. Undo starts over:
-    /// the system's own steps for typing know only where text was, and would have taken out
-    /// whatever had moved there.
+    /// Takes in the page as another device changed it, or another of Bite's windows, along with what's
+    /// new here and not reported yet, which neither knew of.
     func applyRemote(markdown: String) {
-        // Not under an input method: ended to make room, what it had spelled so far was lost with
-        // the line it was on, which came in without it. The page waits till it's done.
-        if textView.isComposing {
-            waitForComposing(markdown)
+        guard isTextInUse || waitingRemote != nil || changeCount > reportedCount else {
+            stored = markdown
+            takeIn(markdown)
             return
         }
+        let waits = waitingRemote != nil
+        // Both as the editor writes them: a line written another way isn't a line that's changed.
+        waitingRemote = (waitingRemote?.base ?? Self.written(stored), Self.written(markdown))
+        stored = markdown
+        takeInWaitingRemote()
+        if waitingRemote != nil, !waits { retryWaitingRemoteSoon() }
+    }
+
+    private static func written(_ markdown: String) -> String {
+        MarkdownSerializer.markdown(from: MarkdownParser.parse(markdown))
+    }
+
+    /// Makes the page read `markdown`. Only the lines that differ are replaced, so the caret stays on
+    /// the text it was on, and the page doesn't scroll. Undo starts over: the system's own steps for
+    /// typing know only where text was, and would have taken out whatever had moved there.
+    private func takeIn(_ markdown: String) {
         let incoming = MarkdownParser.parse(markdown).blocks
         let new = incoming.isEmpty ? [Block()] : incoming
         // Read back as Markdown first, so both sides' lines say what the parser says: a list item
@@ -206,12 +220,20 @@ final class EditorController: NSObject, EditorTextViewDelegate {
             replacement = newEnd > first ? styledText(for: BiteDocument(blocks: Array(new[first..<newEnd]))) : NSMutableAttributedString()
         }
         let delta = replacement.length - range.length
-        // A caret in the lines that changed stays in them, as far along as they go, before the
-        // last one's line break.
+        // A caret in the lines that changed stays on the text it was on too: words said may come to
+        // the line that's being typed on, before what's typed. On text that isn't there any more, it
+        // stays as far along as what's come instead goes.
+        let was = string.substring(with: range) as NSString, becomes = replacement.string as NSString
+        let shorter = min(was.length, becomes.length)
+        var start = 0, end = 0
+        while start < shorter, was.character(at: start) == becomes.character(at: start) { start += 1 }
+        while end < shorter - start, was.character(at: was.length - 1 - end) == becomes.character(at: becomes.length - 1 - end) { end += 1 }
         func moved(_ location: Int) -> Int {
-            if location <= range.location { return location }
-            if location >= NSMaxRange(range) { return location + delta }
-            return min(location, range.location + max(0, replacement.length - 1))
+            if location <= range.location + start { return location }
+            if location >= NSMaxRange(range) - end { return location + delta }
+            let along = min(location - range.location, becomes.length - end)
+            guard along < becomes.length else { return range.location + max(0, becomes.length - 1) }
+            return range.location + becomes.rangeOfComposedCharacterSequence(at: along).location
         }
         let selection = textView.selectedRange
         // A link shown as it's typed moves along with its text, or, in the lines that changed, is
@@ -233,8 +255,8 @@ final class EditorController: NSObject, EditorTextViewDelegate {
         storage.replaceCharacters(in: range, with: replacement)
         storage.endEditing()
         isApplyingEdit = false
-        let start = moved(selection.location)
-        let moved = stepOverDivider(clamp(NSRange(location: start, length: max(0, moved(NSMaxRange(selection)) - start))))
+        let caret = moved(selection.location)
+        let moved = stepOverDivider(clamp(NSRange(location: caret, length: max(0, moved(NSMaxRange(selection)) - caret))))
         // The text view moves the selection along with the text itself, but not always to the
         // same place.
         if moved != textView.selectedRange {
@@ -262,34 +284,34 @@ final class EditorController: NSObject, EditorTextViewDelegate {
         }
     }
 
-    /// Another device's page, come in while an input method composed here, and the page as it
-    /// was before that began: what was composed is merged into it once it's done.
+    /// The page as the store has it: as it was loaded, reported or came in last, here maybe still
+    /// waiting.
+    private var stored = ""
+
+    /// A page that's come in from outside, to be merged with this one, and the one the store had
+    /// before it, which both go back to. This one may have been reported with letters still being
+    /// spelled, which then come in with it: they aren't kept beside what was chosen for them.
     private var waitingRemote: (base: String, markdown: String)?
 
-    private func waitForComposing(_ markdown: String) {
-        if waitingRemote == nil {
-            let before = NSMutableAttributedString(attributedString: storage)
-            // From the page's end up, for each to be where it was.
-            let left = [pendingWords, textView.composingRange].compactMap { $0 }.sorted { $0.location > $1.location }
-            for range in left where NSMaxRange(range) <= before.length {
-                before.deleteCharacters(in: range)
-            }
-            waitingRemote = (PageSnapshot(text: before).markdown(), markdown)
-            retryWaitingRemoteSoon()
-        } else {
-            waitingRemote?.markdown = markdown
-        }
+    /// Whether the text can't be changed from outside right now. Not under an input method: ended to
+    /// make room, what it had spelled so far was lost with the line it was on, which came in without
+    /// it. Nor under Writing Tools, which have the text they're at work on stay as it is.
+    private var isTextInUse: Bool {
+        textView.isComposing || textView.isWritingToolsActive
     }
 
-    /// Takes in a page that waited for an input method, merged with what it put in: as soon as
-    /// the text changes after it's done, before that's reported, and else a moment later.
+    private static func merge(_ markdown: String, with waiting: (base: String, markdown: String)) -> String {
+        TextMerge.merge(base: waiting.base, local: markdown, remote: waiting.markdown, withinLines: true)
+    }
+
+    /// Takes in the page that waits, merged with what's new here: having waited for an input method, as
+    /// soon as the text changes after it's done, before that's reported, and else a moment later.
     private func takeInWaitingRemote() {
-        guard let waiting = waitingRemote, !textView.isComposing, !isApplyingEdit else { return }
+        guard let waiting = waitingRemote, !isTextInUse, !isApplyingEdit else { return }
         waitingRemote = nil
-        let local = PageSnapshot(text: heardForGood).markdown()
-        let merged = TextMerge.merge(base: waiting.base, local: local, remote: waiting.markdown)
-        applyRemote(markdown: merged)
-        // What came in, with what was composed: the store has only what came.
+        let merged = Self.merge(PageSnapshot(text: heardForGood).markdown(), with: waiting)
+        takeIn(merged)
+        // The store has only what came in.
         if merged != waiting.markdown {
             changeCount += 1
             deliver(merged, upTo: changeCount)
@@ -2236,10 +2258,14 @@ final class EditorController: NSObject, EditorTextViewDelegate {
         pendingWords.map { string.substring(with: $0) } ?? ""
     }
 
+    /// The words still being made out as they were heard last, on the page yet or not.
+    var wordsHeardLast: String {
+        dictation?.unwritten?.pending ?? dictation?.pending?.text ?? ""
+    }
+
     /// Writes the words still being made out in for good, as heard last, as no more are coming.
     func settleDictation() {
-        guard let dictation else { return }
-        dictate(dictation.unwritten?.pending ?? dictation.pending?.text ?? "", pending: "")
+        dictate(wordsHeardLast, pending: "")
     }
 
     /// The page's text, its last `limit` characters, for what's said to be heard against.
@@ -2456,6 +2482,14 @@ final class EditorController: NSObject, EditorTextViewDelegate {
     private func deliver(_ markdown: String, upTo count: Int) {
         guard count > reportedCount else { return }
         reportedCount = count
+        var markdown = markdown
+        if let waiting = waitingRemote {
+            // With what's come in and waits, which the store has already, and would lose again.
+            let merged = Self.merge(markdown, with: waiting)
+            waitingRemote = (markdown, merged)
+            markdown = merged
+        }
+        stored = markdown
         onChange?(markdown)
     }
 

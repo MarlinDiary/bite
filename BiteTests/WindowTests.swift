@@ -42,7 +42,7 @@ struct WindowTests {
     /// Types at the end of `page`'s first line, as the keys do.
     private func type(_ text: String, on page: EditorController) {
         let textView = page.textView
-        textView.selectedRange = NSRange(location: max(0, (textView.text as NSString).length - 1), length: 0)
+        textView.selectedRange = NSRange(location: (textView.text as NSString).range(of: "\n").location, length: 0)
         for character in text {
             if page.textView(textView, shouldChangeTextIn: textView.selectedRange, replacementText: String(character)) {
                 textView.insertText(String(character))
@@ -83,6 +83,66 @@ struct WindowTests {
         #expect(two.page.markdownForTesting == "Hello there")
         one.window.isHidden = true
         two.window.isHidden = true
+    }
+
+    /// Something new in two windows at once, as what's said is written in one while the other's typed in:
+    /// what comes from there goes on the page along with what's new on it, not reported yet.
+    @Test func whatsNewInTwoWindowsAtOnceStays() {
+        let store = store()
+        store.update(dot: 0, markdown: "Hello\n")
+        let one = open(on: 0, store)
+        let two = open(on: 0, store)
+        one.page.beginDictation()
+        one.page.dictate("Said", pending: " as")
+        type(" there", on: two.page)
+        one.page.reportPendingChange()
+        #expect(two.page.markdownForTesting == "Hello there\nSaid")
+        #expect(one.page.markdownForTesting == "Hello there\nSaid as")
+        one.page.dictate(" as well", pending: " as")
+        type("!", on: two.page)
+        two.page.reportPendingChange()
+        #expect(two.page.markdownForTesting == "Hello there!\nSaid as well")
+        #expect(one.page.markdownForTesting == "Hello there!\nSaid as well as")
+        #expect(store.markdown[0] == "Hello there!\nSaid as well\n")
+        one.window.isHidden = true
+        two.window.isHidden = true
+    }
+
+    /// The same with three of them, changes from elsewhere too, and any of it reported at any moment: all
+    /// of them end up with the same page, with everything on it.
+    @Test(arguments: 0..<12) func threeWindowsEndUpWithTheSamePage(seed: UInt64) async throws {
+        var random = SeededRandom(seed: seed + 7)
+        let store = store()
+        store.update(dot: 0, markdown: "Typed\nMilk\n")
+        let windows = (0..<3).map { _ in open(on: 0, store) }
+        let speaker = windows[Int.random(in: 0..<3, using: &random)].page
+        speaker.beginDictation()
+        var typed = "Typed", said = "", added = ""
+        for step in 0..<80 {
+            let window = windows[Int.random(in: 0..<3, using: &random)]
+            switch Int.random(in: 0..<8, using: &random) {
+            case 0, 1:
+                // One's typed in at a time.
+                PageWindows.shared.pagerWasUsed(window.pager)
+                typed += "\(step % 10)"
+                type("\(step % 10)", on: window.page)
+            case 2, 3, 4:
+                let word = (said.isEmpty ? "" : " ") + "word\(step)"
+                said += word
+                speaker.dictate(word, pending: Bool.random(using: &random) ? " and" : "")
+            case 5, 6: window.page.reportPendingChange()
+            default:
+                added += "Added \(step)\n"
+                store.applyRemote(dot: 0, markdown: store.currentMarkdown(dot: 0).replacing("\nMilk\n", with: "\nAdded \(step)\nMilk\n"))
+            }
+            if Int.random(in: 0..<20, using: &random) == 0 { try await Task.sleep(for: .milliseconds(300)) }
+        }
+        speaker.dictate("", pending: "")
+        #expect(store.currentMarkdown(dot: 0) == "\(typed)\n\(added)Milk\n\(said)\n")
+        for window in windows {
+            #expect(window.page.markdownForTesting + "\n" == store.markdown[0])
+            window.window.isHidden = true
+        }
     }
 
     /// Each window shows a page of its own. A page opened from elsewhere, as from a widget or

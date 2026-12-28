@@ -153,6 +153,33 @@ struct SoundWriterTests {
         #expect(trial.writer.limit == 100)
     }
 
+    /// Every key is counted from when it comes, let go of at once or in the middle: one the relay never
+    /// hears of again counts as used for all it was given, the rest of the day's hour.
+    @Test func aKeyLetGoOfIsCountedAsFarAsItWasUsed() async {
+        let trial = SpokenTrial("one two three four five six seven eight")
+        trial.writer.getReady()
+        await trial.wait { trial.streams.count == 1 }
+        #expect(trial.ran == ["key 1": 0])
+        await trial.record(8)
+        await trial.streams[0].hear(till: 4)
+        trial.writer.cancel()
+        #expect(trial.ran == ["key 1": 3])
+    }
+
+    /// Stopped before its key's come, which it does all the same: that's not left untold either.
+    @Test func aKeyThatComesTooLateIsCountedAsUnused() async {
+        let trial = SpokenTrial("one two three")
+        trial.isSlow = true
+        trial.writer.getReady()
+        await trial.wait { trial.asked == 1 }
+        trial.writer.cancel()
+        await trial.settle()
+        #expect(trial.ran.isEmpty)
+        trial.isSlow = false
+        await trial.wait { !trial.ran.isEmpty }
+        #expect(trial.ran == ["key 1": 0] && trial.streams.isEmpty)
+    }
+
     /// The hour's used: it says when there's more, and waits for that with what isn't written.
     @Test func theHourUsedItWaitsTillTheresMore() async {
         let trial = SpokenTrial("one two three")

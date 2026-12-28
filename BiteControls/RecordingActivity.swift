@@ -18,6 +18,14 @@ nonisolated struct RecordingAttributes: ActivityAttributes {
     /// As long as a recording can go on: the hour a device has in a day, all at once.
     static let longest: TimeInterval = 60 * 60
 
+    /// The system takes no more than 4 KB of all this, and a page's title is its first line, however
+    /// long: more of it than there's ever room for is left out.
+    init(page: Int, name: String, start: Date) {
+        self.page = page
+        self.name = String(String.UnicodeScalarView(name.unicodeScalars.prefix(200)))
+        self.start = start
+    }
+
     struct ContentState: Codable, Hashable {
         /// Since when it's been going, what it was paused for left out: later than it started, once
         /// it has been.

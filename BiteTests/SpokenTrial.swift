@@ -18,15 +18,18 @@ final class SpokenTrial {
     private(set) var asked = 0
     var isOffline = false
     var isTurnedAway = false
+    /// Keys take their time to come, as long as this.
+    var isSlow = false
     /// Seconds left of the hour, when it was first asked for.
     var left = 3600
     private var random: SeededRandom
     let said: [HeardWord]
 
-    init(_ words: String, sound: KeptSound? = nil, began: Date = .now, seed: UInt64 = 1) {
-        folder = FileManager.default.temporaryDirectory.appending(path: "voice-\(UUID().uuidString)", directoryHint: .isDirectory)
+    /// One of several, kept in the same `folder`, or by itself.
+    init(_ words: String, sound: KeptSound? = nil, page dot: Int = 2, began: Date = .now, in folder: URL? = nil, seed: UInt64 = 1) {
+        self.folder = folder ?? FileManager.default.temporaryDirectory.appending(path: "voice-\(UUID().uuidString)", directoryHint: .isDirectory)
         random = SeededRandom(seed: seed &* 31)
-        self.sound = sound ?? KeptSound(page: 2, began: began, in: folder)
+        self.sound = sound ?? KeptSound(page: dot, began: began, in: self.folder)
         said = words.split(separator: " ").enumerated().map { number, word in
             HeardWord(text: (number == 0 ? "" : " ") + word, start: Double(number) + 0.2, end: Double(number) + 0.9)
         }
@@ -49,11 +52,13 @@ final class SpokenTrial {
         SoundWriter.Source(
             key: { [unowned self] in
                 asked += 1
+                let number = asked
+                while isSlow { try await Task.sleep(for: .milliseconds(1)) }
                 if isOffline { throw URLError(.notConnectedToInternet) }
                 if isTurnedAway { throw VoiceRelay.TurnedAway() }
                 let rest = left - Int(ran.values.reduce(0, +))
                 guard rest > 0 else { throw VoiceRelay.UsedUp(renewal: .now.addingTimeInterval(3600)) }
-                return VoiceRelay.Key(apiKey: "", session: "key \(asked)", seconds: rest, renewal: nil)
+                return VoiceRelay.Key(apiKey: "", session: "key \(number)", seconds: rest, renewal: nil)
             },
             stream: { [unowned self] sound, from, to in
                 let stream = SpokenStream(said: said, off: .random(in: -0.1...0.1, using: &random), sound: sound, from: from, to: to) { [unowned self] in await settle() }

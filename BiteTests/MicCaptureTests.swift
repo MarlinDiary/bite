@@ -176,6 +176,8 @@ struct MicCaptureTests {
         trial.capture.start()
         trial.run(10)
         #expect(trial.told == ["lost"] && trial.mic.openings.count == 1)
+        // What played before plays on.
+        #expect(!trial.mic.isOpen && trial.mic.isGivenBack)
     }
 
     @Test func stoppedNothingOpensItAgain() {

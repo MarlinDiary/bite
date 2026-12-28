@@ -86,6 +86,7 @@ nonisolated final class MicCapture: @unchecked Sendable {
             watch()
         } catch {
             source.close()
+            source.giveBack()
             VoiceLog.note("The microphone wouldn't start: \(VoiceLog.name(of: error))")
             onChange(.lost(error))
         }

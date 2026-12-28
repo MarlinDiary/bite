@@ -172,9 +172,13 @@ final class SoundWriter {
     func cancel() {
         isCancelled = true
         retry?.cancel()
-        for stretch in stretches {
-            stretch.hearing?.cancel()
-            stretch.stream?.cancel()
+        for index in stretches.indices {
+            // A key still on its way is let come, to be counted (see `hear`).
+            guard let stream = stretches[index].stream else { continue }
+            stream.cancel()
+            stretches[index].hearing?.cancel()
+            stretches[index].hearing = nil
+            count(index)
         }
         stretches = []
     }
@@ -242,6 +246,12 @@ final class SoundWriter {
             stretches[index].hearing = nil
             couldNotBegin(error)
             return
+        }
+        // Counted from now on, wanted or not any more: one the relay isn't told of counts as used for
+        // all it was given, which is the rest of the day's hour.
+        if let session = key.session {
+            counted[session] = 0
+            source.ran(session, 0)
         }
         guard !isCancelled, let index = stretches.firstIndex(where: { $0.id == id }) else { return }
         limit = min(RecordingAttributes.longest, before + Double(key.seconds))

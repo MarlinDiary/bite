@@ -37,7 +37,7 @@ nonisolated struct WordSpacing {
     }
 
     /// Whether `character` is Chinese or Japanese, their full-width punctuation included.
-    private static func isUnspaced(_ character: Character?) -> Bool {
+    static func isUnspaced(_ character: Character?) -> Bool {
         guard let value = character?.unicodeScalars.first?.value else { return false }
         return switch value {
         case 0x2E80...0x30FF, 0x31F0...0x31FF, 0x3400...0x4DBF, 0x4E00...0x9FFF, 0xF900...0xFAFF,

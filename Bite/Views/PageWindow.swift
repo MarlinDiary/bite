@@ -274,6 +274,11 @@ final class PageWindows {
         if scene.title != title { scene.title = title }
     }
 
+    /// A page's editor, in whichever window there is.
+    func editor(of page: Int) -> EditorController? {
+        all.lazy.compactMap { $0.pager?.controllers[page] }.first
+    }
+
     /// What a page is called: its first words, or its dot's name.
     func title(of page: Int) -> String {
         store.flatMap { PageGlance.title(of: $0.markdown[page]) } ?? DotPalette.colors[page].pageName

@@ -150,4 +150,50 @@ struct DictationTests {
         editor.controller.dictate(" three", pending: "")
         #expect(editor.markdown == "three")
     }
+
+    /// Words still being made out are on this screen alone: saved with them, and Bite closed before the
+    /// next are heard, the page would keep them and get them again as they're heard for good.
+    @Test func wordsStillBeingMadeOutArentSaved() {
+        let editor = EditorHarness("Note")
+        var reported: [String] = []
+        editor.controller.onChange = { reported.append($0) }
+        editor.controller.beginDictation()
+        editor.controller.dictate("Hello", pending: " wor")
+        editor.controller.reportPendingChange()
+        #expect(reported.last == "Note\nHello\n")
+        editor.controller.dictate("", pending: " world and")
+        #expect(editor.controller.wordsBeingMadeOut == " world and")
+        editor.controller.reportPendingChange()
+        #expect(reported.last == "Note\nHello\n")
+        editor.controller.settleDictation()
+        editor.controller.endDictation()
+        editor.controller.reportPendingChange()
+        #expect(reported.last == "Note\nHello world and\n")
+    }
+
+    /// Another device's change comes in above them, and they stay, the next words taking their place.
+    @Test func aChangeFromElsewhereLeavesThemBe() {
+        let editor = EditorHarness("Top\nNote")
+        editor.controller.beginDictation()
+        editor.controller.dictate("Hello", pending: " wor")
+        editor.controller.applyRemote(markdown: "Top\nNote\nHello\n")
+        #expect(editor.textView.text == "Top\nNote\nHello wor\n")
+        editor.controller.applyRemote(markdown: "Changed\nNote\nHello\n")
+        #expect(editor.textView.text == "Changed\nNote\nHello wor\n")
+        editor.controller.dictate(" world", pending: "")
+        #expect(editor.markdown == "Changed\nNote\nHello world")
+    }
+
+    /// The window they were written in closed, they go on in another one, on the same line; not on one
+    /// that ends with something else.
+    @Test func theyGoOnInAnotherWindow() {
+        let editor = EditorHarness("Note\nHello world")
+        editor.controller.beginDictation(after: " Hello world")
+        editor.controller.dictate(" and more", pending: "")
+        #expect(editor.markdown == "Note\nHello world and more")
+        let other = EditorHarness("Hello world\nMilk")
+        other.controller.beginDictation(after: "Hello world")
+        other.controller.dictate(" and more", pending: "")
+        #expect(other.markdown == "Hello world\nMilk\nand more")
+    }
 }

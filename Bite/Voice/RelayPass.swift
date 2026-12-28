@@ -38,13 +38,15 @@ actor RelayPass {
     /// Sends `body` to the relay's `path`, signed, once its turn comes: what came back, and the
     /// status. A key the relay doesn't know is attested anew and the request sent again, once. One
     /// it knows and still turned away, as for a clock far off, stays: a new key changes nothing,
-    /// and every recording attested another.
-    func send(_ body: Data, to path: String, relay: VoiceRelay) async throws -> (data: Data, status: Int) {
+    /// and every recording attested another. `patience` is how many seconds it may go with no answer,
+    /// those after it waiting.
+    func send(_ body: Data, to path: String, relay: VoiceRelay, patience: TimeInterval = 60) async throws -> (data: Data, status: Int) {
         await turn()
         defer { done() }
         var isAgain = false
         while true {
-            let request = try await signed(body, to: relay.url.appending(path: path), relay: relay)
+            var request = try await signed(body, to: relay.url.appending(path: path), relay: relay)
+            request.timeoutInterval = patience
             let (data, response) = try await URLSession.shared.data(for: request)
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             if status == 401, !isAgain, DCAppAttestService.shared.isSupported, VoiceRelay.isUnknownKey(data) {

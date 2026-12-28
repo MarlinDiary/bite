@@ -16,7 +16,7 @@ struct RecordingSignTests {
     @Test func whatsSaidIsSmall() throws {
         let page = String(repeating: "A page's first words can go on and on. ", count: 4)
         let attributes = RecordingAttributes(page: 6, name: page, start: .now)
-        let state = RecordingAttributes.ContentState(isOver: true)
+        let state = RecordingAttributes.ContentState(since: .now, paused: 1800, isOver: true)
         let size = try JSONEncoder().encode(attributes).count + JSONEncoder().encode(state).count
         #expect(size < 1024)
     }
@@ -38,6 +38,20 @@ struct RecordingSignTests {
         #expect(words == ["stopped", "saved"])
         #expect(StopRecordingIntent.supportedModes == .background)
         #expect(!StopRecordingIntent.isDiscoverable)
+    }
+
+    /// The button that goes on with a paused one may start to record out of sight: the system lets
+    /// only an intent that says it records.
+    @Test func itsOtherButtonGoesOnWithIt() async throws {
+        let resumer = RecordingStop.resumer
+        defer { RecordingStop.resumer = resumer }
+        #expect(resumer != nil)
+        var isAsked = false
+        RecordingStop.resumer = { isAsked = true }
+        _ = try await ResumeRecordingIntent().perform()
+        #expect(isAsked)
+        #expect(ResumeRecordingIntent() as Any is any AudioRecordingIntent)
+        #expect(!ResumeRecordingIntent.isDiscoverable)
     }
 
     /// With nothing recording, there's nothing to stop, and it says so at once.

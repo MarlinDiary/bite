@@ -35,7 +35,7 @@ struct VoiceConsentSheet: View {
                                 text: "Then what you said and part of the page go to Anthropic's Claude.")
                         }
                         row(symbol: "hand.raised", title: "Only When You Record",
-                            text: "Nothing is sent at other times, and you can turn this off in Settings.")
+                            text: "Nothing else is sent, and you can turn this off in Settings.")
                     }
                 }
                 .padding(.horizontal, Self.margin)

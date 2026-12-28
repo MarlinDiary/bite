@@ -19,8 +19,14 @@ nonisolated struct RecordingAttributes: ActivityAttributes {
     static let longest: TimeInterval = 60 * 60
 
     struct ContentState: Codable, Hashable {
-        /// Whether it's over without the person having stopped it: a call took the microphone, or
-        /// the day's hour is used. Left on the Lock Screen saying so till Bite is opened.
+        /// Since when it's been going, what it was paused for left out: later than it started, once
+        /// it has been.
+        var since: Date?
+        /// How long it had been going when it was paused, in seconds, a call that's taken having the
+        /// microphone. None while it goes on.
+        var paused: TimeInterval?
+        /// Whether it's over without the person having stopped it: the day's hour is used, or it was
+        /// paused for too long. Left on the Lock Screen saying so till Bite is opened.
         var isOver = false
     }
 }
@@ -39,10 +45,27 @@ struct StopRecordingIntent: LiveActivityIntent {
     }
 }
 
+/// Goes on recording, which Bite may not have been able to by itself after a call: asked by the
+/// person, and shown in the Dynamic Island as long as it records, an app may start to out of sight,
+/// which it otherwise may not.
+struct ResumeRecordingIntent: LiveActivityIntent, AudioRecordingIntent {
+    static let title: LocalizedStringResource = "Resume Recording"
+    // Only means anything where the button is.
+    static let isDiscoverable = false
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        await RecordingStop.resumer?()
+        return .result()
+    }
+}
+
 /// What Bite does when it's asked to stop recording from outside, set as it starts: stops, and
 /// returns once the last words are on the page and saved, as the system may stop Bite right after.
+/// Or to go on with it: it returns once it does.
 @MainActor
 enum RecordingStop {
     static var stopper: (@MainActor () async -> Void)?
+    static var resumer: (@MainActor () async -> Void)?
 }
 #endif

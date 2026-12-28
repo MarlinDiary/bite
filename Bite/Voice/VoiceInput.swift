@@ -1,4 +1,5 @@
 import AVFoundation
+import os
 import UIKit
 
 /// Voice input: what's said is written at the end of the page as it's said, the words still being
@@ -8,6 +9,11 @@ import UIKit
 /// page it started on, which it goes on writing to as other pages are looked at, and from any of
 /// which it can be stopped, but not started again meanwhile. It goes on out of Bite too, shown in
 /// the Dynamic Island and on the Lock Screen, and stopped from there (see `RecordingSign`).
+///
+/// It goes on whatever happens meanwhile (user, 2026-12-28). A call that's taken, Siri or an alarm
+/// pauses it, and it goes on once they're done (see `MicCapture`). What's said is kept on the device
+/// till it's written: with no network it's recorded all the same, and written once there's one
+/// again (see `SoundWriter`), also after it's been stopped, or Bite closed (see `Leftovers`).
 @MainActor @Observable
 final class VoiceInput {
     static let shared = VoiceInput()
@@ -21,6 +27,9 @@ final class VoiceInput {
     }
 
     private(set) var phase = Phase.idle
+
+    /// Whether it's paused, something else having the microphone: it goes on by itself.
+    private(set) var isPaused = false
 
     /// Whether what was said is tidied by Claude once it's stopped, into what one person speaking
     /// meant to write, in the page's own kind of lines. Off for now, what's heard being what's
@@ -45,27 +54,52 @@ final class VoiceInput {
         VoiceRelay.shared != nil && RelayPass.isAvailable
     }
 
-    @ObservationIgnored private weak var editor: EditorController?
-    @ObservationIgnored private weak var window: PageWindow?
-    @ObservationIgnored private var capture: MicCapture?
-    @ObservationIgnored private var session: SonioxSession?
-    @ObservationIgnored private var interruptions: (any NSObjectProtocol)?
+    /// One recording, from Record till its last words are on the page, or left to `Leftovers`.
+    private final class Recording {
+        let page: Int
+        let sound: KeptSound
+        let writer: SoundWriter
+        let relay: VoiceRelay
+        /// The page's editor in the window it was started in, or, that closed since, in another.
+        weak var editor: EditorController?
+        weak var window: PageWindow?
+        var capture: MicCapture?
+        var network: NetworkWatch?
+        var pausedAt: Date?
+        /// What there's to say once it's over.
+        var notice: Notice?
+        /// Voice Input's been turned off: nothing more is written, and its sound isn't kept.
+        var isLetGo = false
+        /// Waits for the last words.
+        var lastWords: Task<Void, Never>?
+
+        init(page: Int, sound: KeptSound, writer: SoundWriter, relay: VoiceRelay, editor: EditorController, window: PageWindow) {
+            self.page = page
+            self.sound = sound
+            self.writer = writer
+            self.relay = relay
+            self.editor = editor
+            self.window = window
+        }
+    }
+
+    /// What's said once a recording's over that didn't just stop.
+    private enum Notice {
+        case usedUp(till: Date)
+        case failed(String)
+        case offline
+    }
+
+    @ObservationIgnored private var recording: Recording?
     @ObservationIgnored private let sign = RecordingSign()
-    /// The recording, till its last words are on the page.
-    @ObservationIgnored private var listening: Task<Void, Never>?
+    /// Out of sight: for the last words, once it's stopped, and to get the microphone back.
+    @ObservationIgnored private let time = ExtraTime(for: "Last words")
+    /// Those waiting for it to be over.
+    @ObservationIgnored private var waiting: [CheckedContinuation<Void, Never>] = []
     /// Saves the pages and sends them up, set as Bite starts: what's said while Bite is out of
     /// sight is saved as it's over, Bite maybe stopped any moment.
     @ObservationIgnored var saver: (() -> Void)?
-    /// The time asked of the system for the last words, out of sight.
-    @ObservationIgnored private var lastWordsTime = UIBackgroundTaskIdentifier.invalid
-    /// The relay's key for this recording: how long it may run of the device's hour.
-    @ObservationIgnored private var key: VoiceRelay.Key?
-    /// Seconds of audio recorded, and as many as were last noted for the relay.
-    @ObservationIgnored private var recorded = 0.0
-    @ObservationIgnored private var noted = 0.0
-    /// Why the microphone wouldn't start for this recording, if it wouldn't: said once it's over.
-    @ObservationIgnored private var microphoneFailure: String?
-    /// How long the last words have, once stopped, before what's been heard is all there is.
+    /// How long the last words have, once stopped, before the rest is left to be written meanwhile.
     private static let lastWordsWait: Duration = .seconds(5)
 
     private init() {}
@@ -79,24 +113,60 @@ final class VoiceInput {
         }
     }
 
-    /// Turned off in Settings while it records: it stops, and what was heard stays as it was heard,
-    /// not sent to be tidied.
+    /// Turned off in Settings: a recording stops, and what's been written of it stays. Nothing more
+    /// is sent, and no sound is kept.
     func turnedOff() {
-        if case .listening = phase { stop() }
+        if let recording {
+            recording.isLetGo = true
+            if isRecording { stop() } else { over(recording, isWritten: false) }
+        }
+        Leftovers.shared.letGo()
     }
 
     /// Stopped from the Dynamic Island or the Lock Screen: returns once the last words are on the
     /// page and saved.
     func stopFromOutside() async {
         if case .listening = phase { stop() }
-        await listening?.value
-        // A sign left by a recording Bite crashed in.
+        if phase != .idle { await withCheckedContinuation { waiting.append($0) } }
+        // A sign left by a recording Bite was closed in, and what it left to write.
         await sign.tidyUp()?.value
+        Leftovers.shared.goOn()
     }
 
-    /// Bite is in front: a word left on the Lock Screen, that a recording stopped, has been seen.
+    /// Told to go on from the Dynamic Island or the Lock Screen, not having got the microphone back
+    /// by itself: returns once it has, or couldn't this time either.
+    func goOnFromOutside() async {
+        guard case .listening = phase, let recording, let capture = recording.capture else {
+            // Bite was closed meanwhile, and the recording's over.
+            await sign.tidyUp(sayingSo: true)?.value
+            Leftovers.shared.goOn()
+            return
+        }
+        // Whoever asks has it in mind, however long it's been.
+        if isPaused { recording.pausedAt = .now }
+        MicCapture.queue.async { capture.goOn() }
+        for _ in 0..<30 where isPaused { try? await Task.sleep(for: .milliseconds(100)) }
+    }
+
+    /// Bite is in front: a word left on the Lock Screen, that a recording stopped, has been seen. A
+    /// paused one goes on, if it can now, and what's left of those before is written.
     func cameToFront() {
         sign.tidyUp()
+        guard let recording, let capture = recording.capture else {
+            Leftovers.shared.goOn()
+            return
+        }
+        guard !hasBeenLeft(recording) else {
+            stop(.left)
+            return
+        }
+        MicCapture.queue.async { capture.moved(toFront: true) }
+    }
+
+    /// Bite's out of sight, where it may take the microphone back only in some ways.
+    func wentOutOfSight() {
+        guard let capture = recording?.capture else { return }
+        MicCapture.queue.async { capture.moved(toFront: false) }
     }
 
     /// Voice input just allowed: the key the relay knows Bite by is attested now, so the first
@@ -137,210 +207,268 @@ final class VoiceInput {
         default:
             break
         }
+        // What's left of a recording before waits for this one.
+        Leftovers.shared.rest()
         let editor = pager.controllers[page]
+        let sound = KeptSound(page: page)
         let readsTraditional = TraditionalChinese.isRead()
-        let session = SonioxSession(configuration: Self.configuration(heardAgainst: editor.text(limit: 2000), tellsLanguages: readsTraditional),
-                                    writesTraditional: readsTraditional)
-        let meter = VoiceMeter()
-        let capture = MicCapture { [weak self] audio in
-            session.send(audio)
-            let levels = meter.levels(of: audio)
-            let time = Date.timeIntervalSinceReferenceDate
-            let seconds = Double(audio.count) / Self.bytesPerSecond
-            Task { @MainActor in self?.heard(levels, seconds: seconds, till: time) }
+        let writer = SoundWriter(sound: sound, writesTraditional: readsTraditional,
+                                 source: .soniox(relay, tellsLanguages: readsTraditional) { [weak editor] in editor?.text(limit: 2000) ?? "" })
+        let recording = Recording(page: page, sound: sound, writer: writer, relay: relay, editor: editor, window: window)
+        self.recording = recording
+        follow(writer, of: recording)
+        recording.network = NetworkWatch { [weak writer] in writer?.tryNow() }
+        #if DEBUG
+        VoiceTrial.recordingStarted { [weak writer] in writer?.tryNow() }
+        #endif
+        let capture = MicCapture(source: microphone(for: recording)) { [weak self, weak recording] change in
+            Task { @MainActor in
+                if let recording { self?.changed(change, in: recording) }
+            }
         }
-        self.editor = editor
-        self.window = window
-        self.capture = capture
-        self.session = session
-        key = nil
-        recorded = 0
-        noted = 0
-        microphoneFailure = nil
+        recording.capture = capture
         // On the microphone's queue, after the last recording's stopped if it's still stopping,
         // the screen going on meanwhile: starting takes a few tenths of a second, which held the
         // "…" menu still as it closed (user, 2026-12-16). The relay's asked for a key meanwhile.
-        MicCapture.queue.async {
-            do {
-                let audio = AVAudioSession.sharedInstance()
-                try audio.setCategory(.record, mode: .default, options: [.allowBluetoothHFP])
-                try audio.setActive(true)
-                try capture.start()
-            } catch {
-                let message = error.localizedDescription
-                Task { @MainActor in self.couldNotRecord(with: capture, because: message) }
-            }
-        }
+        MicCapture.queue.async { capture.start() }
         editor.beginDictation()
         let now = Date.now
         phase = .listening(page: page, since: now)
         sign.begin(page: page, name: PageWindows.shared.title(of: page), start: now)
-        // A call or Siri taking the microphone stops it, as a tap would.
-        interruptions = NotificationCenter.default.addObserver(
-            forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
-            let began = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init) == .began
-            MainActor.assumeIsolated {
-                if began { self?.stop(.interrupted) }
+        writer.getReady()
+    }
+
+    /// What it's recorded with: the device's microphone, its sound kept, measured for the bars, and
+    /// told of, as it comes.
+    private func microphone(for recording: Recording) -> any MicSource {
+        let sound = recording.sound
+        let meter = VoiceMeter()
+        let last = OSAllocatedUnfairLock(initialState: TimeInterval.infinity)
+        let hear: @Sendable (Data) -> Void = { [weak self, weak recording] audio in
+            let time = Date.timeIntervalSinceReferenceDate
+            let isAfterBreak = last.withLock { last in
+                defer { last = time }
+                return time - last > 1
+            }
+            sound.append(audio, afterBreak: isAfterBreak)
+            let levels = meter.levels(of: audio)
+            Task { @MainActor in
+                if let recording { self?.heard(levels, till: time, in: recording) }
             }
         }
-        listening = Task { await listen(to: session, with: relay) }
+        #if DEBUG
+        if let file = SpokenFile.url { return SpokenFile(file, onAudio: hear) }
+        #endif
+        return Microphone(onAudio: hear)
     }
 
-    /// The microphone wouldn't start for `capture`'s recording: it's over there and then, saying
-    /// why once it is, unless it's been stopped meanwhile.
-    private func couldNotRecord(with capture: MicCapture, because message: String) {
-        guard capture === self.capture, case .listening(let page, _) = phase else { return }
-        microphoneFailure = message
-        phase = .finishing(page: page)
-        stopRecording(.stopped)
-        session?.cancel()
-    }
-
-    /// Stops listening: the last words come, and then what was said is tidied.
-    private func stop(_ end: RecordingSign.End = .stopped) {
-        guard case .listening(let page, _) = phase else { return }
-        phase = .finishing(page: page)
-        stopRecording(end)
-        session?.finish()
-        let session = session
-        Task {
-            try? await Task.sleep(for: Self.lastWordsWait)
-            session?.cancel()
-        }
-    }
-
-    private func stopRecording(_ end: RecordingSign.End) {
-        // Out of sight, the system stops Bite soon after the microphone: time for the last words.
-        if lastWordsTime == .invalid {
-            lastWordsTime = UIApplication.shared.beginBackgroundTask(withName: "Last words") { [weak self] in
-                MainActor.assumeIsolated { self?.endLastWordsTime() }
+    /// Levels just heard, the last of them at `time`, a fiftieth of a second apart.
+    private func heard(_ levels: [[Double]], till time: TimeInterval, in recording: Recording) {
+        guard recording === self.recording, isRecording else { return }
+        // The last of it, come after it was paused, would leave the bars as they were just then.
+        if !isPaused {
+            for (index, block) in levels.enumerated() {
+                heard.append((time - Double(levels.count - 1 - index) * VoiceMeter.blockDuration, block))
             }
+            heard.removeAll { time - $0.time > 1 }
         }
-        sign.end(end)
-        let capture = capture
-        self.capture = nil
-        heard = []
-        if let interruptions { NotificationCenter.default.removeObserver(interruptions) }
-        interruptions = nil
-        // Off the main thread, as it takes a while; music stopped for it plays on.
-        MicCapture.queue.async {
-            capture?.stop()
-            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-        }
+        recording.writer.goOn()
+        stopIfUsedUp()
     }
 
-    private func endLastWordsTime() {
-        guard lastWordsTime != .invalid else { return }
-        UIApplication.shared.endBackgroundTask(lastWordsTime)
-        lastWordsTime = .invalid
-    }
-
-    private func listen(to session: SonioxSession, with relay: VoiceRelay) async {
-        var failure: String?
-        var renewal: Date?
-        let reports = VoiceAllowance.reports
-        do {
-            let key = try await relay.sonioxKey(reports: reports)
-            VoiceAllowance.heard(reports)
-            self.key = key
-            session.connect(key: key.apiKey)
-            stopIfUsedUp()
-        } catch let error as VoiceRelay.UsedUp {
-            VoiceAllowance.heard(reports)
-            renewal = error.renewal
-            session.cancel()
-        } catch {
-            failure = error.localizedDescription
-            session.cancel()
-        }
-        for await event in session.events {
-            switch event {
-            case .words(let final, let pending):
-                editor?.dictate(final, pending: pending)
-            case .finished:
-                break
-            case .failed(let message):
-                // Once stopped, the words were coming to an end anyway.
-                if case .listening = phase { failure = message }
+    /// Something's become of the microphone.
+    private func changed(_ change: MicCapture.Change, in recording: Recording) {
+        guard recording === self.recording, isRecording else { return }
+        switch change {
+        case .paused:
+            isPaused = true
+            heard = []
+            recording.pausedAt = .now
+            // For the last words before it, and for what's over soon, as Siri is.
+            time.begin { [weak self] in self?.saver?() }
+            sign.pause(after: recording.sound.length)
+        case .tries:
+            time.begin { [weak self] in self?.saver?() }
+        case .goesOn:
+            let isLeft = hasBeenLeft(recording)
+            isPaused = false
+            recording.pausedAt = nil
+            time.end()
+            if isLeft {
+                stop(.left)
+            } else {
+                sign.goOn(after: recording.sound.length)
             }
+        case .waits(let error):
+            if UIApplication.shared.applicationState == .background {
+                sign.pause(after: recording.sound.length, sayingSo: true)
+                saver?()
+            } else if !Microphone.isTaken(error) {
+                stop(.cutShort, because: .failed(error.localizedDescription))
+            }
+            time.end()
+        case .lost(let error):
+            stop(.cutShort, because: .failed(error.localizedDescription))
         }
-        // Cut short while listening, what was heard is tidied as when stopped.
-        if case .listening(let page, _) = phase {
-            phase = .finishing(page: page)
-            stopRecording(.cutShort)
+    }
+
+    /// Whether it's been paused for so long that it's over: nobody has it in mind any more.
+    private func hasBeenLeft(_ recording: Recording) -> Bool {
+        recording.pausedAt.map { -$0.timeIntervalSinceNow > RecordingSign.longestPause } ?? false
+    }
+
+    // MARK: Writing
+
+    private func follow(_ writer: SoundWriter, of recording: Recording) {
+        writer.onWords = { [weak self, weak recording] words, unsure in
+            if let recording { self?.write(words, unsure: unsure, of: recording) }
         }
-        // How long it ran, for the relay to count against the device's hour.
-        if let session = key?.session {
-            VoiceAllowance.ran(session, seconds: recorded)
-            report(with: relay)
+        writer.isHeldBack = { [weak recording] in recording?.editor?.holdsBackWords ?? false }
+        writer.onEnd = { [weak self, weak recording] in
+            if let recording { self?.over(recording, isWritten: true) }
         }
-        key = nil
-        await tidy(with: relay)
-        self.session = nil
-        phase = .idle
-        if UIApplication.shared.applicationState != .active { saver?() }
-        endLastWordsTime()
-        if let renewal, let window {
+        writer.onUsedUp = { [weak self, weak recording] renewal in
             VoiceAllowance.renewal = renewal
-            showUsedUp(till: renewal, in: window)
-        } else if let failure = microphoneFailure ?? failure, let window {
-            show(message: failure, in: window)
+            if let recording { self?.cutShort(recording, because: .usedUp(till: renewal)) }
+        }
+        writer.onRefused = { [weak self, weak recording] message in
+            if let recording { self?.cutShort(recording, because: .failed(message)) }
+        }
+        writer.onFailure = { [weak self, weak recording] _ in
+            // Recording, it goes on, and is written later; stopped, there's nothing to wait for.
+            if let recording, self?.isRecording == false { self?.over(recording, isWritten: false) }
         }
     }
 
-    /// Sends the relay what it hasn't heard of how long recordings ran; what doesn't reach it goes
-    /// with the next recording's key.
-    private func report(with relay: VoiceRelay) {
-        let reports = VoiceAllowance.reports
-        guard !reports.isEmpty else { return }
-        Task {
-            guard (try? await relay.report(reports)) != nil else { return }
-            VoiceAllowance.heard(reports)
+    /// Writes words on the page, in its editor. Its window closed since, they go on it as they do
+    /// from outside, and then in another window's editor, if there's one.
+    private func write(_ words: [WrittenWord], unsure: String, of recording: Recording) {
+        guard recording === self.recording else { return }
+        if let editor = recording.editor {
+            editor.dictate(words.map(\.text).joined(), pending: unsure)
+            return
         }
+        guard let store = Leftovers.shared.store else { return }
+        Leftovers.write(recording.sound, to: store)
+        guard let editor = PageWindows.shared.editor(of: recording.page) else { return }
+        recording.editor = editor
+        editor.beginDictation(after: recording.sound.note.last.map(\.text).joined())
+        editor.dictate("", pending: unsure)
     }
 
     /// Stops a recording that's run all the relay gave it, the device's hour used, saying when
     /// it's back.
     private func stopIfUsedUp() {
-        guard case .listening = phase, let key, recorded >= Double(key.seconds) - 1 else { return }
-        let renewal = key.renewal ?? .now.addingTimeInterval(24 * 60 * 60)
+        guard case .listening = phase, let recording, recording.sound.length >= recording.writer.limit - 1 else { return }
+        let renewal = recording.writer.renewal ?? .now.addingTimeInterval(24 * 60 * 60)
         VoiceAllowance.renewal = renewal
-        stop(.cutShort)
-        if let window { showUsedUp(till: renewal, in: window) }
+        stop(.cutShort, because: .usedUp(till: renewal))
     }
 
-    /// Puts what was said, tidied, in its place. Not tidied, it stays as it was heard.
-    private func tidy(with relay: VoiceRelay) async {
-        guard let editor else { return }
-        editor.settleDictation()
-        guard Self.tidies, Preferences.allowsVoiceInput, let said = editor.dictatedMarkdown else {
-            editor.endDictation()
+    /// No more can be written for now.
+    private func cutShort(_ recording: Recording, because notice: Notice) {
+        guard recording === self.recording else { return }
+        if isRecording {
+            stop(.cutShort, because: notice)
+        } else {
+            recording.notice = notice
+            over(recording, isWritten: false)
+        }
+    }
+
+    // MARK: Stopping
+
+    /// Stops listening: the last words come, and then what was said is tidied.
+    private func stop(_ end: RecordingSign.End = .stopped, because notice: Notice? = nil) {
+        guard case .listening(let page, _) = phase, let recording else { return }
+        phase = .finishing(page: page)
+        isPaused = false
+        heard = []
+        recording.notice = notice
+        // Out of sight, the system stops Bite soon after the microphone: time for the last words.
+        time.begin()
+        sign.end(end)
+        recording.sound.close()
+        VoiceLog.note("Stopped after \(Int(recording.sound.length)) seconds, \(Int(recording.sound.left)) of them still to write")
+        // Off the main thread, as it takes a while; music stopped for it plays on.
+        let capture = recording.capture
+        recording.capture = nil
+        MicCapture.queue.async { capture?.stop() }
+        // All of it's written, or there's nothing, the microphone not having started.
+        guard recording.sound.left > 0 else {
+            over(recording, isWritten: true)
             return
         }
-        let page = editor.markdownBeforeDictation(limit: 4000)
-        let tidied = try? await relay.tidy(said, after: page, speakers: 1)
-        editor.endDictation(replacingWith: tidied, ifStill: said)
+        if !recording.isLetGo { recording.writer.finish() }
+        guard self.recording === recording else { return }
+        guard !recording.isLetGo, !recording.writer.isHeldUp else {
+            over(recording, isWritten: false)
+            return
+        }
+        recording.lastWords = Task { [weak self] in
+            try? await Task.sleep(for: Self.lastWordsWait)
+            guard !Task.isCancelled else { return }
+            self?.over(recording, isWritten: false)
+        }
     }
 
-    /// Levels just heard, the last of them at `time`, a fiftieth of a second apart, in `seconds`
-    /// of audio.
-    private func heard(_ levels: [[Double]], seconds: Double, till time: TimeInterval) {
-        guard isRecording else { return }
-        for (index, block) in levels.enumerated() {
-            heard.append((time - Double(levels.count - 1 - index) * VoiceMeter.blockDuration, block))
+    /// It's over: all of it is written, or it's left to be, as soon as it can (see `Leftovers`).
+    private func over(_ recording: Recording, isWritten: Bool) {
+        guard recording === self.recording else { return }
+        self.recording = nil
+        recording.lastWords?.cancel()
+        recording.network = nil
+        if isWritten, Self.tidies, Preferences.allowsVoiceInput, let editor = recording.editor, let said = editor.dictatedMarkdown {
+            Task {
+                let page = editor.markdownBeforeDictation(limit: 4000)
+                let tidied = try? await recording.relay.tidy(said, after: page, speakers: 1)
+                editor.endDictation(replacingWith: tidied, ifStill: said)
+                close(recording, isWritten: true)
+            }
+            return
         }
-        heard.removeAll { time - $0.time > 1 }
-        recorded += seconds
-        // Noted as it goes, for the relay to hear even if Bite's closed before it's stopped.
-        if let session = key?.session, recorded - noted >= 5 {
-            noted = recorded
-            VoiceAllowance.ran(session, seconds: recorded)
+        if let editor = recording.editor, !editor.holdsBackWords {
+            if !isWritten { recording.sound.note.unsure = editor.wordsBeingMadeOut }
+            editor.settleDictation()
+            editor.endDictation()
+        } else {
+            // Words the page can't take yet, an input method composing on it, go on it from
+            // outside, which waits for that; so do the last ones of a window that's closed.
+            recording.editor?.endDictation()
+            if let store = Leftovers.shared.store { Leftovers.write(recording.sound, to: store) }
         }
-        stopIfUsedUp()
+        close(recording, isWritten: isWritten)
     }
 
-    /// 16 kHz mono 16-bit samples, as `MicCapture` hands them on.
-    private nonisolated static let bytesPerSecond = 32000.0
+    private func close(_ recording: Recording, isWritten: Bool) {
+        saver?()
+        let writer = recording.writer
+        writer.saved()
+        // Nothing much said, and it can't be written before long: it's let go of.
+        let isNothing = recording.sound.note.last.isEmpty && recording.sound.length < 5
+            && (writer.refusal != nil || recording.sound.note.waitsTill != nil)
+        VoiceAllowance.report(with: recording.relay)
+        phase = .idle
+        if isWritten || recording.isLetGo || isNothing {
+            writer.cancel()
+            recording.sound.delete()
+            // One from before had to wait for this one.
+            Leftovers.shared.goOn()
+        } else {
+            Leftovers.shared.take(writer)
+        }
+        time.end()
+        waiting.forEach { $0.resume() }
+        waiting = []
+        let isOffline = !isWritten && !recording.isLetGo && writer.isHeldUp && UIApplication.shared.applicationState != .background
+        guard let notice = recording.notice ?? (isOffline ? .offline : nil),
+              let window = recording.window ?? PageWindows.shared.front else { return }
+        switch notice {
+        case .usedUp(let renewal): showUsedUp(till: renewal, in: window)
+        case .failed(let message): show(message: message, in: window)
+        case .offline: showOffline(in: window)
+        }
+    }
 
     /// How loud each of `VoiceMeter`'s bands was at `time`, from 0 to 1, between the fiftieths of a
     /// second heard either side of it: none, nothing heard yet.
@@ -352,39 +480,6 @@ final class VoiceInput {
         let after = heard[next]
         let along = (time - before.time) / (after.time - before.time)
         return zip(before.levels, after.levels).map { $0 + ($1 - $0) * along }
-    }
-
-    /// What Soniox is told first: the model, the audio's format, the languages to expect, and
-    /// `text`, the page, for names and words on it to be heard as written there. `tellsLanguages`,
-    /// each word comes with the language it was said in.
-    private static func configuration(heardAgainst text: String, tellsLanguages: Bool) -> [String: Any] {
-        var configuration: [String: Any] = [
-            "model": "stt-rt-v5",
-            "audio_format": "pcm_s16le",
-            "sample_rate": 16000,
-            "num_channels": 1,
-            "language_hints": languageHints,
-            // Words go final as soon as the speaker pauses, rather than waiting on what comes
-            // next: less of the end of what's said is still being made out.
-            "enable_endpoint_detection": true,
-        ]
-        if tellsLanguages { configuration["enable_language_identification"] = true }
-        if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            configuration["context"] = ["text": text]
-        }
-        return configuration
-    }
-
-    /// The languages the person reads, as Soniox names them, English among them: Chinese is
-    /// spoken with English words in it (user, 2026-11-01).
-    private static var languageHints: [String] {
-        var hints: [String] = []
-        for language in Locale.preferredLanguages {
-            guard let code = Locale(identifier: language).language.languageCode?.identifier, !hints.contains(code) else { continue }
-            hints.append(code)
-        }
-        if !hints.contains("en") { hints.append("en") }
-        return Array(hints.prefix(4))
     }
 
     // MARK: Alerts
@@ -408,6 +503,15 @@ final class VoiceInput {
         let when = formatter.localizedString(for: max(renewal, .now.addingTimeInterval(60)), relativeTo: .now)
         let alert = UIAlertController(title: String(localized: "Daily Limit Reached"),
                                       message: String(localized: "Bite records up to an hour a day. You can record again \(when)."),
+                                      preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
+        present(alert, in: window)
+    }
+
+    /// Stopped with no network: some of what was said isn't on the page yet, and will be.
+    private func showOffline(in window: PageWindow) {
+        let alert = UIAlertController(title: String(localized: "You're Offline"),
+                                      message: String(localized: "What you said is kept on this device, and written on the page once you're online again."),
                                       preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
         present(alert, in: window)

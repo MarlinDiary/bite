@@ -31,6 +31,14 @@ nonisolated struct VoiceRelay: Sendable {
         status == 401 && refusal(in: data) == "untrusted" ? TurnedAway() : Failure(status: status)
     }
 
+    /// Whether `error` is the relay turning a request away, which asking again doesn't change, rather
+    /// than the network or something on the way failing.
+    static func isRefusal(_ error: any Error) -> Bool {
+        if error is TurnedAway { return true }
+        guard let status = (error as? Failure)?.status else { return false }
+        return (400..<500).contains(status) && status != 408 && status != 429
+    }
+
     /// Whether a refusal says the relay doesn't know the key: not attested yet, or forgotten.
     static func isUnknownKey(_ data: Data) -> Bool {
         refusal(in: data) == "unknown_key"
@@ -78,7 +86,8 @@ nonisolated struct VoiceRelay: Sendable {
             let reports: [Report]
         }
         let body = try JSONEncoder().encode(Body(time: Self.now, reports: reports))
-        let (data, status) = try await RelayPass.shared.send(body, to: "v1/soniox-key", relay: self)
+        // Asked again before long: what's said waits for it.
+        let (data, status) = try await RelayPass.shared.send(body, to: "v1/soniox-key", relay: self, patience: 12)
         return try Self.key(from: data, status: status)
     }
 
@@ -105,7 +114,7 @@ nonisolated struct VoiceRelay: Sendable {
             let reports: [Report]
         }
         let body = try JSONEncoder().encode(Body(time: Self.now, reports: reports))
-        let (data, status) = try await RelayPass.shared.send(body, to: "v1/usage", relay: self)
+        let (data, status) = try await RelayPass.shared.send(body, to: "v1/usage", relay: self, patience: 12)
         guard status == 204 else { throw Self.failure(data, status: status) }
     }
 

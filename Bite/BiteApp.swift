@@ -38,6 +38,9 @@ struct BiteApp: App {
             PageIntents.sendIfOffScreen()
         }
         RecordingStop.stopper = { await VoiceInput.shared.stopFromOutside() }
+        RecordingStop.resumer = { await VoiceInput.shared.goOnFromOutside() }
+        // What's left to write of recordings that are over goes on these pages.
+        Leftovers.shared.store = store
     }
 
     var body: some Scene {
@@ -64,6 +67,7 @@ struct BiteApp: App {
                 VoiceInput.shared.cameToFront()
             }
             if phase == .background {
+                VoiceInput.shared.wentOutOfSight()
                 sync.sendBeforeLeaving()
                 if PageSync.runsHere { BackgroundSync.schedule() }
                 // For the page Bite was left on.

@@ -16,9 +16,9 @@ final class RecordingSign {
     enum End {
         /// The person stopped it.
         case stopped
-        /// A call or Siri took the microphone.
-        case interrupted
-        /// The day's hour is used, or no more words are coming.
+        /// It was paused for so long that it's over.
+        case left
+        /// The day's hour is used, or what's said can't be written any more.
         case cutShort
     }
 
@@ -26,20 +26,41 @@ final class RecordingSign {
     /// What's asked of the system, one thing after another.
     private var last: Task<Void, Never>?
     private var isUp = false
+    /// How long a recording can stay paused, in seconds: after that, it's over.
+    static let longestPause: TimeInterval = 60 * 60
 
     /// Puts it up for a recording on `page`, off the main thread: the system takes a moment, as the
     /// "…" menu closes.
     ///
-    /// Then it's left alone till the recording's over: the system runs the time by itself. At first
-    /// bars and digits were said anew every other second. But at anything that's said, even the same
-    /// again, iPhone Duo's small island gives a start, all that's in it 3.5 points off and sliding
-    /// back, however it's laid out (iOS 27.2 and 27.3); a finger pressing the button just then
-    /// presses nothing; and bars that move that seldom go with nothing anyone says: fake (user,
+    /// Then it's left alone till the recording's paused or over: the system runs the time by itself.
+    /// At first bars and digits were said anew every other second. But at anything that's said, even
+    /// the same again, iPhone Duo's small island gives a start, all that's in it 3.5 points off and
+    /// sliding back, however it's laid out (iOS 27.2 and 27.3); a finger pressing the button just
+    /// then presses nothing; and bars that move that seldom go with nothing anyone says: fake (user,
     /// 2026-12-28).
     func begin(page: Int, name: String, start: Date) {
         isUp = true
         let attributes = RecordingAttributes(page: page, name: name, start: start)
         next { [activity] in await activity.begin(attributes) }
+    }
+
+    /// The recording's paused, having gone on for `seconds`: something else has the microphone. The
+    /// time stands still, and the button goes on with it. `sayingSo` out loud too, the island opening
+    /// to show it, once Bite couldn't have the microphone back by itself.
+    func pause(after seconds: TimeInterval, sayingSo: Bool = false) {
+        guard isUp else { return }
+        show(.init(paused: seconds), till: .now + Self.longestPause, sayingSo: sayingSo)
+    }
+
+    /// It goes on, having gone on for `seconds` before.
+    func goOn(after seconds: TimeInterval) {
+        guard isUp else { return }
+        let since = Date.now.addingTimeInterval(-seconds)
+        show(.init(since: since), till: since + RecordingAttributes.longest + 60)
+    }
+
+    private func show(_ state: RecordingAttributes.ContentState, till end: Date, sayingSo: Bool = false) {
+        nextOutOfSight { [activity] in await activity.show(state, till: end, sayingSo: sayingSo) }
     }
 
     /// Takes it down. A recording that ended by itself, out of sight, leaves a word on the Lock
@@ -52,14 +73,18 @@ final class RecordingSign {
             next { [activity] in await activity.end() }
             return
         }
-        // Bite may be stopped as soon as it isn't recording.
-        var time = UIBackgroundTaskIdentifier.invalid
-        time = UIApplication.shared.beginBackgroundTask(withName: "Recording stopped")
-        next { [activity] in await activity.end(sayingSo: end == .cutShort) }
-        let ending = last
+        nextOutOfSight { [activity] in await activity.end(sayingSo: end == .cutShort) }
+    }
+
+    /// Bite may be stopped as soon as it isn't recording: not before the system's been told.
+    private func nextOutOfSight(_ step: @escaping @Sendable () async -> Void) {
+        let time = ExtraTime(for: "Recording's sign")
+        time.begin()
+        next(step)
+        let told = last
         Task {
-            await ending?.value
-            UIApplication.shared.endBackgroundTask(time)
+            await told?.value
+            time.end()
         }
     }
 
@@ -72,11 +97,11 @@ final class RecordingSign {
     }
 
     /// Takes down what's left of recordings before: the word one left on the Lock Screen, now Bite
-    /// is open, and the sign of one Bite crashed in.
+    /// is open, and the sign of one Bite was closed in, which, `sayingSo`, is left saying it's over.
     @discardableResult
-    func tidyUp() -> Task<Void, Never>? {
+    func tidyUp(sayingSo: Bool = false) -> Task<Void, Never>? {
         guard !isUp else { return nil }
-        next { await RecordingActivity.endAll() }
+        next { await RecordingActivity.endAll(sayingSo: sayingSo) }
         return last
     }
 
@@ -113,6 +138,14 @@ private nonisolated final class RecordingActivity: @unchecked Sendable {
         }
     }
 
+    /// `sayingSo` out loud too, the island opening for it.
+    @concurrent
+    func show(_ state: RecordingAttributes.ContentState, till end: Date, sayingSo: Bool) async {
+        guard let activity else { return }
+        let alert = sayingSo ? AlertConfiguration(title: "Recording Paused", body: "\(activity.attributes.name)", sound: .default) : nil
+        await activity.update(.init(state: state, staleDate: end), alertConfiguration: alert)
+    }
+
     @concurrent
     func end() async {
         await activity?.end(nil, dismissalPolicy: .immediate)
@@ -135,9 +168,10 @@ private nonisolated final class RecordingActivity: @unchecked Sendable {
     }
 
     @concurrent
-    static func endAll() async {
+    static func endAll(sayingSo: Bool = false) async {
         for activity in Activity<RecordingAttributes>.activities {
-            await activity.end(nil, dismissalPolicy: .immediate)
+            let over = ActivityContent(state: RecordingAttributes.ContentState(isOver: true), staleDate: nil)
+            await activity.end(sayingSo ? over : nil, dismissalPolicy: sayingSo ? .default : .immediate)
         }
     }
 }

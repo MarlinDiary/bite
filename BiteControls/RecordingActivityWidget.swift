@@ -2,13 +2,16 @@
 import ActivityKit
 import AppIntents
 import SwiftUI
+import UIKit
 import WidgetKit
 import BiteKit
 
 /// Bite recording while it's out of sight (user, 2026-12-28). In the Dynamic Island, the page's
 /// ring on one side and on the other how long it's been going; held, and on the Lock Screen, what
-/// the page is called too, and a button that stops it. Nothing of what's being said: a Lock Screen
-/// is for anyone to read. A tap opens Bite on the page.
+/// the page is called too, and a button that stops it. Paused, a call having the microphone, the
+/// time stands still, without its colour, where the page's name was it says so, and the button goes
+/// on with it. Nothing of what's being said: a Lock Screen is for anyone to read. A tap opens Bite on
+/// the page.
 struct RecordingActivityWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: RecordingAttributes.self) { context in
@@ -23,12 +26,13 @@ struct RecordingActivityWidget: Widget {
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     if !recording.isOver {
-                        StopButton(recording: recording)
+                        RecordingButton(recording: recording)
                             .frame(maxHeight: .infinity)
                     }
                 }
                 DynamicIslandExpandedRegion(.center) {
                     IslandWords(recording: recording)
+                        .dynamicTypeSize(...DynamicTypeSize.xLarge)
                 }
             } compactLeading: {
                 SmallRing(recording: recording)
@@ -51,7 +55,10 @@ struct RecordingActivityWidget: Widget {
 struct Recording {
     let page: Int
     let name: String
-    let start: Date
+    /// Since when it's been going, what it was paused for left out.
+    let since: Date
+    /// How long it had been going when it was paused, if it is.
+    let paused: TimeInterval?
     /// Whether it's over: it stopped by itself, or can't be going on any more (see
     /// `RecordingActivity.begin`), as when Bite crashed.
     let isOver: Bool
@@ -63,7 +70,8 @@ struct Recording {
     init(_ context: ActivityViewContext<RecordingAttributes>) {
         page = context.attributes.page
         name = context.attributes.name
-        start = context.attributes.start
+        since = context.state.since ?? context.attributes.start
+        paused = context.state.paused
         isOver = context.state.isOver || context.isStale
     }
 }
@@ -73,11 +81,9 @@ enum RecordingLook {
     static let control: CGFloat = 48
     /// The island held open, from top to bottom (see `IslandWords`).
     static let island: CGFloat = 96
-    /// The ring in the small island, across, and the size of the type of the time beyond the camera,
-    /// or below the ring in an island that's upright.
+    /// The ring in the small island, across, and the size of the type of the time beyond the camera.
     static let smallRing: CGFloat = 22
     static let smallTime: CGFloat = 15
-    static let narrowTime: CGFloat = 13
 }
 
 /// The page's ring, as Bite's icon has it: its band the icon's share of the ring across, deeper at
@@ -100,7 +106,7 @@ struct RecordingRing: View {
                           lineWidth: diameter * 160 / 770)
             .frame(width: diameter, height: diameter)
             .accessibilityElement()
-            .accessibilityLabel(recording.isOver ? "Recording Stopped" : "Recording")
+            .accessibilityLabel(recording.isOver ? "Recording Stopped" : recording.paused != nil ? "Recording Paused" : "Recording")
     }
 }
 
@@ -109,6 +115,7 @@ struct RecordingRing: View {
 /// narrow one has the same room for both.
 struct SmallRing: View {
     let recording: Recording
+    @Environment(\.displayScale) private var scale
 
     var body: some View {
         if #available(iOS 27.0, *) {
@@ -126,20 +133,20 @@ struct SmallRing: View {
         if recording.isOver {
             ring
         } else {
-            RecordingTime.room
-                .font(.system(size: RecordingLook.smallTime))
-                .frame(height: RecordingLook.smallRing)
-                .overlay(alignment: .leading) { ring }
+            ring
+                .frame(width: RollingType(size: RecordingLook.smallTime, scale: scale).width, alignment: .leading)
         }
     }
 }
 
 /// How long it's been recording, across from the ring in the small island. One that's narrow, on
-/// iPhone Duo, where it's upright, and on a phone on its side, has 28 points for it: smaller digits
-/// there, and narrower ones. Not a microphone, one sign being enough (user, 2026-12-28); nor
-/// nothing, the island being as long all the same (iOS 27.2), black below the ring.
+/// iPhone Duo, where it's upright, and on a phone on its side, has little room for it: smaller digits
+/// there, and from ten minutes on smaller ones still, a little stronger for it. Not a microphone, one
+/// sign being enough (user, 2026-12-28); nor nothing, the island being as long all the same (iOS
+/// 27.2), black below the ring.
 struct SmallTime: View {
     let recording: Recording
+    @Environment(\.displayScale) private var scale
 
     var body: some View {
         if #available(iOS 27.0, *) {
@@ -150,17 +157,13 @@ struct SmallTime: View {
     }
 
     private var wide: some View {
-        RecordingTime(recording: recording)
-            .font(.system(size: RecordingLook.smallTime))
+        RecordingTime(recording: recording, type: RollingType(size: RecordingLook.smallTime, scale: scale))
     }
 
-    /// As wide as it needs from ten minutes on, a point and a half more than there is: held to that,
-    /// the system would cut it short.
+    /// In the middle, as the ring is, and with as much room: held to the room there is, the system
+    /// would cut it short.
     private var narrow: some View {
-        RecordingTime(recording: recording, alignment: .center)
-            .font(.system(size: RecordingLook.narrowTime))
-            .fontWidth(.condensed)
-            .fixedSize()
+        RecordingTime(recording: recording, type: .narrow)
             .frame(width: RecordingLook.smallRing)
     }
 }
@@ -177,24 +180,26 @@ private struct IfNarrow<Narrow: View, Wide: View>: View {
 }
 
 /// What the page is called, and beside the button how long it's been recording: in one line, level
-/// with the ring and the button. Two were too low between them, the camera being above. Over, only
-/// that, the ring saying which page's it was: there's no room for both.
+/// with the ring and the button. Two were too low between them, the camera being above. Paused or
+/// over, that in place of the name, the ring saying which page's it is: there's no room for both.
 struct IslandWords: View {
     let recording: Recording
+    @ScaledMetric(relativeTo: .headline) private var size = 17
+    @Environment(\.displayScale) private var scale
 
     var body: some View {
         HStack(spacing: 8) {
-            Text(recording.isOver ? String(localized: "Recording Stopped") : recording.name)
+            Text(recording.isOver ? String(localized: "Recording Stopped") : recording.paused != nil ? String(localized: "Paused") : recording.name)
                 .foregroundStyle(Color.systemLabel)
             Spacer(minLength: 0)
             if !recording.isOver {
-                RecordingTime(recording: recording)
-                    .layoutPriority(1)
+                RecordingTime(recording: recording, type: RollingType(size: size, scale: scale))
             }
         }
         .font(.headline)
         .lineLimit(1)
-        .dynamicTypeSize(...DynamicTypeSize.xLarge)
+        // On a whole pixel. Halfway between two, the name could go to the one and the time to the other.
+        .alignmentGuide(VerticalAlignment.center) { [scale] in ($0.height / 2 * scale).rounded(.down) / scale }
         // As much below the line as the camera takes above it, 18 points of it a margin the system
         // leaves.
         .frame(height: 22)
@@ -202,9 +207,12 @@ struct IslandWords: View {
     }
 }
 
-/// What the page is called, and under it how long it's been recording, or that it isn't any more.
+/// What the page is called, and under it how long it's been recording, or that it isn't now, or any
+/// more.
 struct CardWords: View {
     let recording: Recording
+    @ScaledMetric(relativeTo: .subheadline) private var size = 15
+    @Environment(\.displayScale) private var scale
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
@@ -215,71 +223,66 @@ struct CardWords: View {
                 if recording.isOver {
                     Text("Recording Stopped")
                         .foregroundStyle(Color.systemSecondaryLabel)
+                } else if recording.paused != nil {
+                    Text("Paused")
+                        .foregroundStyle(Color.systemSecondaryLabel)
                 } else {
-                    RecordingTime(recording: recording, alignment: .leading)
+                    RecordingTime(recording: recording, type: RollingType(size: size, alignment: .leading, scale: scale))
                 }
             }
             .font(.subheadline)
         }
         .lineLimit(1)
-        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 }
 
 /// How long it's been recording: 0:07. The system runs it by itself (see `RecordingSign.begin`), and
-/// is asked to roll its digits from one second to the next.
+/// its digits, round as the ring is (user, 2026-12-28), roll from one second to the next. Paused, it
+/// stands still, as grey as anything that's off.
 struct RecordingTime: View {
     let recording: Recording
-    /// Where it is in the room for two digits of minutes, with one.
-    var alignment = Alignment.trailing
-
-    /// As much as it takes at its widest: a running one takes all the room there is.
-    static var room: some View {
-        Text(verbatim: "00:00")
-            .monospacedDigit()
-            .fontWeight(.medium)
-            .hidden()
-    }
+    let type: RollingType
 
     var body: some View {
-        Self.room
-            .overlay(alignment: alignment) {
-                Text(timerInterval: recording.start...recording.start.addingTimeInterval(RecordingAttributes.longest),
-                     countsDown: false, showsHours: false)
-                    .contentTransition(.numericText(countsDown: false))
-                    .multilineTextAlignment(textAlignment)
-                    .monospacedDigit()
-                    .fontWeight(.medium)
-            }
-            .foregroundStyle(recording.ink.color)
+        RollingTime(time: recording.paused.map { .still($0) } ?? .running(since: recording.since, rolls: Self.rolls), type: type)
+            .foregroundStyle(recording.paused == nil ? recording.ink.color : Color.systemSecondaryLabel)
     }
 
-    private var textAlignment: TextAlignment {
-        switch alignment {
-        case .leading: .leading
-        case .center: .center
-        default: .trailing
-        }
+    /// Rolling, it's drawn for every picture the screen shows, as a stopwatch with hundredths is. Not
+    /// so with little left in the battery, or for anyone who'd rather have less move: then its digits
+    /// are only swapped.
+    private static var rolls: Bool {
+        !ProcessInfo.processInfo.isLowPowerModeEnabled && !UIAccessibility.isReduceMotionEnabled
     }
 }
 
-/// Stops recording there and then: a square on a round of the page's colour, thinned.
-struct StopButton: View {
+/// Stops recording there and then: a square on a round of the page's colour, thinned. Paused, it
+/// goes on with it: a disc on the same round, as buttons that record have. It goes on by itself once
+/// a call's over, but the system may have put Bite to sleep by then, and not wake it.
+struct RecordingButton: View {
     let recording: Recording
 
     var body: some View {
-        Button(intent: StopRecordingIntent()) {
-            Circle()
-                .fill(recording.ink.color.opacity(0.24))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                        .fill(recording.ink.color)
-                        .frame(width: 16, height: 16)
-                }
-                .frame(width: RecordingLook.control, height: RecordingLook.control)
+        if recording.paused != nil {
+            Button(intent: ResumeRecordingIntent()) {
+                round { Circle().frame(width: 18, height: 18) }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Resume Recording")
+        } else {
+            Button(intent: StopRecordingIntent()) {
+                round { RoundedRectangle(cornerRadius: 4.5, style: .continuous).frame(width: 16, height: 16) }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Stop Recording")
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Stop Recording")
+    }
+
+    private func round(@ViewBuilder _ sign: () -> some View) -> some View {
+        Circle()
+            .fill(recording.ink.color.opacity(0.24))
+            .overlay { sign().foregroundStyle(recording.ink.color) }
+            .frame(width: RecordingLook.control, height: RecordingLook.control)
     }
 }
 
@@ -292,9 +295,10 @@ struct RecordingCard: View {
         HStack(spacing: 14) {
             RecordingRing(recording: recording, diameter: RecordingLook.control)
             CardWords(recording: recording)
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             Spacer(minLength: 0)
             if !recording.isOver {
-                StopButton(recording: recording)
+                RecordingButton(recording: recording)
             }
         }
         .padding(18)

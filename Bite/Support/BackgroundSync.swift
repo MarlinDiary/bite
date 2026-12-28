@@ -7,6 +7,8 @@ import OSLog
 /// then with the phone charging and on a network, as overnight. iCloud's pushes wake it too (see
 /// `AppDelegate`). None of these come once Bite has been swiped away in the app switcher, until
 /// it's opened again, and the refresh not in Low Power Mode or with Background App Refresh off.
+/// What's left to write of a recording, there having been no network, is written then too (see
+/// `Leftovers`).
 enum BackgroundSync {
     static let refreshID = "com.chenyeni.bite.refresh"
     static let processingID = "com.chenyeni.bite.processing"
@@ -46,7 +48,9 @@ enum BackgroundSync {
         let completion = Completion(task)
         let reason = task.identifier == refreshID ? "refresh" : "processing"
         let work = Task {
+            Leftovers.shared.goOn()
             await PageSync.shared?.syncInBackground(reason)
+            await Leftovers.shared.done()
             completion.finish(success: !Task.isCancelled)
         }
         // Out of time: what's under way stops, and the system hears so.

@@ -1,10 +1,24 @@
 import AVFoundation
 
-/// The microphone, as Soniox takes it: 16 kHz mono 16-bit samples, handed on as they're recorded,
-/// about a tenth of a second at a time.
+/// Records for as long as it's to, whatever happens to the microphone meanwhile (user, 2026-12-28).
+/// A call that's taken, Siri or an alarm has it for a while: the recording's paused, and goes on by
+/// itself once they're done. A headset put on or taken off changes what there is to record with: it
+/// goes on with what's there now. It never lets on to be recording when no sound comes. How the
+/// device's own microphone is had is in `Microphone`; here is when.
 nonisolated final class MicCapture: @unchecked Sendable {
-    struct NoInput: LocalizedError {
-        var errorDescription: String? { String(localized: "There's no microphone to record with.") }
+    /// What becomes of it on its way, once it's started.
+    enum Change {
+        /// Something else has the microphone.
+        case paused
+        /// It's free again, and being had back: that can take a few tries.
+        case tries
+        /// It has it back.
+        case goesOn
+        /// It couldn't have it back, having tried for half a minute: why. It's tried again once it's
+        /// said to be free, Bite comes to the front, or it's asked to (see `goOn`).
+        case waits(any Error)
+        /// It wouldn't start at all: why.
+        case lost(any Error)
     }
 
     /// Where the microphone and the audio session are started and stopped, one after another, off
@@ -13,130 +27,234 @@ nonisolated final class MicCapture: @unchecked Sendable {
     /// second, the "…" menu as it closed (user, 2026-12-16).
     static let queue = DispatchQueue(label: "com.chenyeni.bite.microphone", qos: .userInitiated)
 
-    private let engine = AVAudioEngine()
-    /// Whether the engine's been started: one that hasn't, recording a file instead, isn't touched
-    /// to stop, which would make its input there and then.
-    private var isEngineOn = false
-    private let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: true)!
-    private let onAudio: @Sendable (Data) -> Void
-    private var converter: AVAudioConverter?
-    private var configurationObserver: (any NSObjectProtocol)?
-
-    init(onAudio: @escaping @Sendable (Data) -> Void) {
-        self.onAudio = onAudio
+    /// When something's done later, and what time it is: a test has its own.
+    struct Clock: Sendable {
+        var now: @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+        var after: @Sendable (TimeInterval, @escaping @Sendable () -> Void) -> Void = { seconds, step in
+            MicCapture.queue.asyncAfter(deadline: .now() + seconds, execute: step)
+        }
     }
 
-    #if DEBUG
-    /// `-dictateFile <path>` records a file of 16 kHz mono 16-bit samples instead, at the pace it
-    /// was said, for voice input to be tried where nobody can speak to it, as in the simulator.
-    private static let file: URL? = {
-        let arguments = CommandLine.arguments
-        guard let index = arguments.firstIndex(of: "-dictateFile"), index + 1 < arguments.count else { return nil }
-        return URL(fileURLWithPath: arguments[index + 1])
-    }()
-    private var playback: Task<Void, Never>?
-    private var silence: AVAudioPlayer?
-
-    /// A microphone being recorded keeps Bite running out of sight; with none, silence played does.
-    private func playSilence() throws {
-        let format = AVAudioFormat(standardFormatWithSampleRate: 16000, channels: 1)!
-        let url = FileManager.default.temporaryDirectory.appending(path: "silence.caf")
-        let nothing = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 16000)!
-        nothing.frameLength = nothing.frameCapacity
-        try AVAudioFile(forWriting: url, settings: format.settings).write(from: nothing)
-        try AVAudioSession.sharedInstance().setCategory(.playback, options: .mixWithOthers)
-        try AVAudioSession.sharedInstance().setActive(true)
-        silence = try AVAudioPlayer(contentsOf: url)
-        silence?.numberOfLoops = -1
-        silence?.play()
+    private enum State {
+        case off
+        case recording
+        /// Something else has it.
+        case taken
     }
-    #endif
 
-    /// Starts recording, the audio session active for it. On `queue`.
-    func start() throws {
-        #if DEBUG
-        if let file = Self.file {
-            let samples = try Data(contentsOf: file)
-            let onAudio = onAudio
-            try playSilence()
-            playback = Task.detached {
-                // A tenth of a second at a time, as the microphone's are handed on, and then
-                // silence, as a microphone goes on recording.
-                var start = 0
-                while !Task.isCancelled {
-                    onAudio(start < samples.count ? samples.subdata(in: start..<min(start + 3200, samples.count)) : Data(count: 3200))
-                    start += 3200
-                    try? await Task.sleep(for: .milliseconds(100))
+    private let source: any MicSource
+    private let clock: Clock
+    private let onChange: @Sendable (Change) -> Void
+    private var state = State.off
+    /// Told that it's paused, and not since that it goes on.
+    private var isPaused = false
+    private var isInFront = true
+    /// Goes up with every new try to have the microphone, which ends the ones before.
+    private var round = 0
+    private var isTrying = false
+    /// When sound last came, and when the microphone was last opened, or tried.
+    private var lastSound: TimeInterval = 0
+    private var lastOpened: TimeInterval = 0
+
+    /// Seconds between one try to have the microphone back and the next: half a minute in all, as
+    /// long as the system lets Bite run out of sight without it.
+    private static let waits = [0, 0.3, 0.7, 1.5, 3, 5, 8, 10]
+    /// Seconds without any sound, a tenth of a second's coming each time, before it's opened again;
+    /// before it's not taken to be recording any more; and before it waits instead.
+    private static let quiet = 2.5
+    private static let pausing = 5.0
+    private static let waiting = 30.0
+    /// How often it's looked at in front whether it's free: what had it may not say so.
+    private static let inFrontWait = 4.0
+
+    /// `source` records, on `queue`; `onChange` is told on it.
+    init(source: any MicSource, clock: Clock = Clock(), onChange: @escaping @Sendable (Change) -> Void) {
+        self.source = source
+        self.clock = clock
+        self.onChange = onChange
+        source.onEvent = { [weak self] event in self?.heard(of: event) }
+    }
+
+    /// Starts recording, Bite in front. On `queue`, as are all of these.
+    func start() {
+        guard state == .off else { return }
+        do {
+            try source.open(.taking(inFront: true))
+            state = .recording
+            lastSound = clock.now()
+            lastOpened = lastSound
+            watch()
+        } catch {
+            source.close()
+            VoiceLog.note("The microphone wouldn't start: \(VoiceLog.name(of: error))")
+            onChange(.lost(error))
+        }
+    }
+
+    /// Stops recording for good, and lets others play on.
+    func stop() {
+        round += 1
+        guard state != .off else { return }
+        state = .off
+        source.close()
+        source.giveBack()
+    }
+
+    /// Bite has come to the front, or gone out of sight.
+    func moved(toFront isInFront: Bool) {
+        self.isInFront = isInFront
+        if isInFront, source.isFree { goOn() }
+    }
+
+    /// Has the microphone again, if something else had it: asked to, or as it's free again.
+    func goOn() {
+        guard state == .taken else { return }
+        onChange(.tries)
+        open(.taking(inFront: isInFront), waits: Self.waits)
+    }
+
+    private func heard(of event: MicEvent) {
+        guard state != .off else { return }
+        switch event {
+        case .sound:
+            lastSound = clock.now()
+            guard isPaused, state == .recording else { return }
+            isPaused = false
+            VoiceLog.note("The recording goes on")
+            onChange(.goesOn)
+        case .taken:
+            round += 1
+            isTrying = false
+            state = .taken
+            source.close()
+            pause()
+        case .free:
+            goOn()
+        case .changed:
+            VoiceLog.note("There's something else to record with")
+            // Taken, it's had back later, whatever it is then.
+            if state == .recording, !isTrying { open(.again, waits: Self.waits) }
+        case .reset:
+            VoiceLog.note("The system's audio started over")
+            state = .taken
+            source.close()
+            pause()
+            goOn()
+        }
+    }
+
+    private func pause() {
+        guard !isPaused else { return }
+        isPaused = true
+        VoiceLog.note("The recording's paused")
+        onChange(.paused)
+    }
+
+    /// Opens it, trying again for a while if it won't. Whether it records is told by its sound.
+    private func open(_ opening: MicOpening, waits: [TimeInterval]) {
+        round += 1
+        isTrying = true
+        attempt(opening, waits: waits[...], round: round)
+    }
+
+    private func attempt(_ opening: MicOpening, waits: ArraySlice<TimeInterval>, round: Int) {
+        guard let wait = waits.first else { return }
+        let step: @Sendable () -> Void = { [weak self] in
+            guard let self, self.round == round, state != .off else { return }
+            source.close()
+            lastOpened = clock.now()
+            do {
+                try source.open(opening)
+                isTrying = false
+                // How long there's been no sound is counted from here, none having been due.
+                if state == .taken { lastSound = lastOpened }
+                state = .recording
+            } catch {
+                source.close()
+                VoiceLog.note("The microphone couldn't be had: \(VoiceLog.name(of: error))")
+                let left = waits.dropFirst()
+                if left.isEmpty {
+                    giveUpForNow(because: error)
+                } else {
+                    // What's there now may take all of it: a headset gone, the session with it.
+                    attempt(.taking(inFront: isInFront), waits: left, round: round)
                 }
             }
+        }
+        if wait == 0 { step() } else { clock.after(wait, step) }
+    }
+
+    /// Doesn't have it, and doesn't try any more for now.
+    private func giveUpForNow(because error: any Error) {
+        round += 1
+        isTrying = false
+        state = .taken
+        source.close()
+        pause()
+        VoiceLog.note("The recording waits")
+        onChange(.waits(error))
+    }
+
+    /// Looks every second whether sound still comes.
+    private func watch() {
+        clock.after(1) { [weak self] in
+            guard let self, state != .off else { return }
+            look()
+            if state != .off { watch() }
+        }
+    }
+
+    private func look() {
+        let now = clock.now()
+        if state == .taken {
+            if isInFront, !isTrying, now - lastOpened > Self.inFrontWait, source.isFree { goOn() }
             return
         }
-        #endif
-        try installTap()
-        engine.prepare()
-        try engine.start()
-        isEngineOn = true
-        // A headset put on or taken off changes the input, and stops the engine: the recording
-        // goes on with what's there now.
-        configurationObserver = NotificationCenter.default.addObserver(
-            forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { [weak self] _ in
-            guard let self else { return }
-            Self.queue.async { self.restart() }
+        guard now - lastSound > Self.quiet else { return }
+        // It doesn't let on to be recording.
+        if now - lastSound > Self.pausing { pause() }
+        if now - lastSound > Self.waiting {
+            VoiceLog.note("No sound came for half a minute")
+            giveUpForNow(because: Microphone.NoInput())
+        } else if !isTrying, now - lastOpened > Self.quiet {
+            VoiceLog.note("No sound comes")
+            // Opened again already, and still none: all of it's taken anew, if nobody else has it.
+            open(isPaused && source.isFree ? .taking(inFront: isInFront) : .again, waits: Self.waits)
         }
     }
+}
 
-    /// Stops recording. On `queue`.
-    func stop() {
-        #if DEBUG
-        playback?.cancel()
-        silence?.stop()
-        #endif
-        if let configurationObserver { NotificationCenter.default.removeObserver(configurationObserver) }
-        configurationObserver = nil
-        guard isEngineOn else { return }
-        isEngineOn = false
-        engine.inputNode.removeTap(onBus: 0)
-        engine.stop()
-    }
+/// What `MicCapture` records with: the device's microphone, or a test's own. All of it on
+/// `MicCapture.queue`.
+nonisolated protocol MicSource: AnyObject, Sendable {
+    var onEvent: @Sendable (MicEvent) -> Void { get set }
+    /// Whether nothing else has the microphone, as far as can be told: it's not taken from another
+    /// app in the middle of something.
+    var isFree: Bool { get }
+    /// Has the microphone and records.
+    func open(_ opening: MicOpening) throws
+    /// Stops recording, for now or for good.
+    func close()
+    /// Lets others have it, and play on.
+    func giveBack()
+}
 
-    private func restart() {
-        guard isEngineOn else { return }
-        engine.inputNode.removeTap(onBus: 0)
-        guard (try? installTap()) != nil else { return }
-        engine.prepare()
-        try? engine.start()
-    }
+nonisolated enum MicOpening: Equatable, Sendable {
+    /// From the start, or back from what had it.
+    case taking(inFront: Bool)
+    /// Still had, but what there is to record with has changed.
+    case again
+}
 
-    private func installTap() throws {
-        let input = engine.inputNode
-        let inputFormat = input.outputFormat(forBus: 0)
-        guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0,
-              let converter = AVAudioConverter(from: inputFormat, to: format) else { throw NoInput() }
-        converter.downmix = true
-        self.converter = converter
-        input.installTap(onBus: 0, bufferSize: AVAudioFrameCount(inputFormat.sampleRate / 10), format: inputFormat) { [weak self] buffer, _ in
-            self?.convert(buffer)
-        }
-    }
-
-    private func convert(_ buffer: AVAudioPCMBuffer) {
-        guard let converter else { return }
-        let ratio = format.sampleRate / buffer.format.sampleRate
-        let capacity = AVAudioFrameCount((Double(buffer.frameLength) * ratio).rounded(.up)) + 16
-        guard let output = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else { return }
-        // The buffer's handed over once; the converter keeps what it hasn't used for the next.
-        var isGiven = false
-        var error: NSError?
-        let status = converter.convert(to: output, error: &error) { _, inputStatus in
-            if isGiven {
-                inputStatus.pointee = .noDataNow
-                return nil
-            }
-            isGiven = true
-            inputStatus.pointee = .haveData
-            return buffer
-        }
-        guard status != .error, output.frameLength > 0, let samples = output.int16ChannelData else { return }
-        onAudio(Data(bytes: samples[0], count: Int(output.frameLength) * MemoryLayout<Int16>.size))
-    }
+nonisolated enum MicEvent: Equatable, Sendable {
+    /// Some sound came, whatever's in it.
+    case sound
+    /// Something else has the microphone: a call, Siri, an alarm.
+    case taken
+    /// It's free again.
+    case free
+    /// There's something else to record with: a headset was put on or taken off.
+    case changed
+    /// The system's audio started over: nothing of before is good any more.
+    case reset
 }

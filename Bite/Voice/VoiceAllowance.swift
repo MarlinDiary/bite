@@ -33,6 +33,17 @@ enum VoiceAllowance {
         reports = reports.filter { !sent.contains($0) }
     }
 
+    /// Tells the relay what it hasn't heard of how long recordings ran; what doesn't reach it goes
+    /// with the next one's key.
+    static func report(with relay: VoiceRelay) {
+        let reports = reports
+        guard !reports.isEmpty else { return }
+        Task {
+            guard (try? await relay.report(reports)) != nil else { return }
+            heard(reports)
+        }
+    }
+
     /// When a minute's back, once the hour's used.
     static var renewal: Date? {
         get { UserDefaults.standard.object(forKey: renewalKey) as? Date }

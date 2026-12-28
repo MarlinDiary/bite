@@ -401,6 +401,37 @@
 			);
 			target = B17E00000000000000000131 /* BiteVision */;
 		};
+		B17E00000000000000000160 /* Exceptions for "BiteControls" folder in "BiteMacWidgets" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				"Fonts/BiteRoll-Any.ttf",
+				"Fonts/BiteRoll-Large.ttf",
+				"Fonts/BiteRoll-Narrow.ttf",
+				"Fonts/BiteRoll-Small.ttf",
+			);
+			target = B17E00000000000000000071 /* BiteMacWidgets */;
+		};
+		B17E00000000000000000161 /* Exceptions for "BiteControls" folder in "BiteVisionWidgets" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				"Fonts/BiteRoll-Any.ttf",
+				"Fonts/BiteRoll-Large.ttf",
+				"Fonts/BiteRoll-Narrow.ttf",
+				"Fonts/BiteRoll-Small.ttf",
+			);
+			target = B17E00000000000000000141 /* BiteVisionWidgets */;
+		};
+		B17E00000000000000000162 /* Exceptions for "BiteControls" folder in "BiteTests" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				"Fonts/BiteRoll-Any.ttf",
+				"Fonts/BiteRoll-Large.ttf",
+				"Fonts/BiteRoll-Narrow.ttf",
+				"Fonts/BiteRoll-Small.ttf",
+				RollingTime.swift,
+			);
+			target = B17E00000000000000000022 /* BiteTests */;
+		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -458,6 +489,9 @@
 				B17E000000000000000000FC /* Exceptions for "BiteControls" folder in "BiteWatch" target */,
 				B17E0000000000000000010B /* Exceptions for "BiteControls" folder in "BiteWatchWidgets" target */,
 				B17E0000000000000000013C /* Exceptions for "BiteControls" folder in "BiteVision" target */,
+				B17E00000000000000000160 /* Exceptions for "BiteControls" folder in "BiteMacWidgets" target */,
+				B17E00000000000000000161 /* Exceptions for "BiteControls" folder in "BiteVisionWidgets" target */,
+				B17E00000000000000000162 /* Exceptions for "BiteControls" folder in "BiteTests" target */,
 			);
 			path = BiteControls;
 			sourceTree = "<group>";
@@ -1633,7 +1667,7 @@
 				CURRENT_PROJECT_VERSION = 17;
 				DEVELOPMENT_TEAM = 33G9D6C5H4;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_FILE = "Config/BiteControls-Info.plist";
+				INFOPLIST_FILE = "Config/BiteControls-iOS-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = Bite;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -1664,7 +1698,7 @@
 				CURRENT_PROJECT_VERSION = 17;
 				DEVELOPMENT_TEAM = 33G9D6C5H4;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_FILE = "Config/BiteControls-Info.plist";
+				INFOPLIST_FILE = "Config/BiteControls-iOS-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = Bite;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				LD_RUNPATH_SEARCH_PATHS = (

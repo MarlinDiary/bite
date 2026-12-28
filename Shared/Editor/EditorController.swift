@@ -174,7 +174,7 @@ final class EditorController: NSObject, EditorTextViewDelegate {
         let new = incoming.isEmpty ? [Block()] : incoming
         // Read back as Markdown first, so both sides' lines say what the parser says: a list item
         // read from the page has the number it shows, and the parser gives none past the first.
-        let current = PageSnapshot(text: storage).markdown()
+        let current = PageSnapshot(text: heardForGood).markdown()
         guard current != markdown else { return }
         let old = MarkdownParser.parse(current).blocks
         guard old != new else { return }
@@ -269,8 +269,10 @@ final class EditorController: NSObject, EditorTextViewDelegate {
     private func waitForComposing(_ markdown: String) {
         if waitingRemote == nil {
             let before = NSMutableAttributedString(attributedString: storage)
-            if let composing = textView.composingRange, NSMaxRange(composing) <= before.length {
-                before.deleteCharacters(in: composing)
+            // From the page's end up, for each to be where it was.
+            let left = [pendingWords, textView.composingRange].compactMap { $0 }.sorted { $0.location > $1.location }
+            for range in left where NSMaxRange(range) <= before.length {
+                before.deleteCharacters(in: range)
             }
             waitingRemote = (PageSnapshot(text: before).markdown(), markdown)
             retryWaitingRemoteSoon()
@@ -284,7 +286,7 @@ final class EditorController: NSObject, EditorTextViewDelegate {
     private func takeInWaitingRemote() {
         guard let waiting = waitingRemote, !textView.isComposing, !isApplyingEdit else { return }
         waitingRemote = nil
-        let local = PageSnapshot(text: storage).markdown()
+        let local = PageSnapshot(text: heardForGood).markdown()
         let merged = TextMerge.merge(base: waiting.base, local: local, remote: waiting.markdown)
         applyRemote(markdown: merged)
         // What came in, with what was composed: the store has only what came.
@@ -2199,9 +2201,16 @@ final class EditorController: NSObject, EditorTextViewDelegate {
         dictation != nil
     }
 
-    /// Starts writing what's said at the page's end (see `dictate`).
-    func beginDictation() {
+    /// Starts writing what's said at the page's end (see `dictate`): on its last line, if that ends
+    /// with `words`, said just before, when the window they were written in has been closed since.
+    func beginDictation(after words: String = "") {
         dictation = Dictation()
+        let words = words.trimmingCharacters(in: .whitespaces)
+        guard !words.isEmpty else { return }
+        let last = lineRange(at: storage.length)
+        let content = contentRange(of: last)
+        let text = string.substring(with: NSRange(location: content.lowerBound, length: content.count)).trimmingCharacters(in: .whitespaces)
+        if text.hasSuffix(String(words.suffix(24))) { dictation?.start = last.location }
     }
 
     /// Writes words heard at the page's end: `final` after those written for good, and `pending`
@@ -2214,6 +2223,17 @@ final class EditorController: NSObject, EditorTextViewDelegate {
         dictation.unwritten = unwritten
         self.dictation = dictation
         writeDictation()
+    }
+
+    /// Whether there are words the page can't take yet: an input method composes on it, or Writing
+    /// Tools is at work.
+    var holdsBackWords: Bool {
+        dictation?.unwritten != nil
+    }
+
+    /// The words still being made out, as they're on the page.
+    var wordsBeingMadeOut: String {
+        pendingWords.map { string.substring(with: $0) } ?? ""
     }
 
     /// Writes the words still being made out in for good, as heard last, as no more are coming.
@@ -2252,6 +2272,8 @@ final class EditorController: NSObject, EditorTextViewDelegate {
         defer { dictation = nil }
         if let pending = dictation?.pending, textIsStill(pending.text, at: pending.range) {
             restyle(pending.range)
+            // They're the page's now, and not told of yet.
+            scheduleReport()
         }
         guard let tidied, let said, let start = dictation?.start, dictatedMarkdown == said,
               !textView.isComposing else { return }
@@ -2424,7 +2446,7 @@ final class EditorController: NSObject, EditorTextViewDelegate {
         reportDeadline = nil
         let count = changeCount
         // A copy to read on another thread; it shares the text's storage and takes a moment.
-        let snapshot = PageSnapshot(text: NSAttributedString(attributedString: storage))
+        let snapshot = PageSnapshot(text: NSAttributedString(attributedString: heardForGood))
         Task.detached(priority: .utility) { [weak self] in
             let markdown = snapshot.markdown()
             await self?.deliver(markdown, upTo: count)
@@ -2444,7 +2466,17 @@ final class EditorController: NSObject, EditorTextViewDelegate {
         pendingReport?.cancel()
         pendingReport = nil
         reportDeadline = nil
-        deliver(PageSnapshot(text: storage).markdown(), upTo: changeCount)
+        deliver(PageSnapshot(text: heardForGood).markdown(), upTo: changeCount)
+    }
+
+    /// The page as it's saved, and as it shows elsewhere: without the words still being made out,
+    /// which the next ones heard replace. Saved with them, and Bite closed in the middle of a
+    /// recording, they'd stay on it and come again as they're heard for good (see `Leftovers`).
+    private var heardForGood: NSAttributedString {
+        guard let pending = pendingWords, NSMaxRange(pending) <= storage.length else { return storage }
+        let text = NSMutableAttributedString(attributedString: storage)
+        text.deleteCharacters(in: pending)
+        return text
     }
 
     /// As in `BiteDocument.isEmpty`: nothing but empty paragraphs.

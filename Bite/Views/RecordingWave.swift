@@ -5,9 +5,9 @@ import SwiftUI
 /// ellipsis does, as wide, and grows up and down from its middle with a band of what's heard, low
 /// to high from left to right (see `VoiceMeter`), so they move apart as the sounds said do, a
 /// fiftieth of a second at a time, a little behind. In silence they barely stir, a little longer
-/// than the dots, so it still shows it's listening. Started, the dots draw out into bars; stopped,
-/// they draw back into dots. All of it goes as springs that don't overshoot, setting off and
-/// settling gently.
+/// than the dots, so it still shows it's listening; paused, they stand still. Started, the dots
+/// draw out into bars; stopped, they draw back into dots. All of it goes as springs that don't
+/// overshoot, setting off and settling gently.
 struct RecordingWave: View {
     /// Whether it's recording: the bars draw back into dots once it isn't.
     let isOn: Bool
@@ -163,13 +163,14 @@ final class WaveMotion {
         last = date
         let time = date.timeIntervalSinceReferenceDate
         Self.spring(&presence, &presenceSpeed, to: isOn ? 1 : 0, rate: 14, over: step)
+        let isStill = isCalm || VoiceInput.shared.isPaused
         // What was heard an eighth of a second ago: it comes a tenth of a second at a time.
         let heard = VoiceInput.shared.levels(at: time - 0.12) ?? []
         let middle = Double(drawn.count - 1) / 2
         for bar in drawn.indices {
             let offset = Double(bar)
             // Barely stirring, a slow wave along them.
-            let stir = isCalm ? 0.2 : 0.2 + 0.06 * sin(time * 2 * .pi / 1.6 - offset * 3.6 / Double(drawn.count))
+            let stir = isStill ? 0.2 : 0.2 + 0.06 * sin(time * 2 * .pi / 1.6 - offset * 3.6 / Double(drawn.count))
             // Calm, they go together, with the voice's loudness.
             let level = heard.isEmpty ? 0 : isCalm ? heard.reduce(0, +) / Double(heard.count) : heard[min(bar, heard.count - 1)]
             // The middle one a little longer, as a voice's shape is.

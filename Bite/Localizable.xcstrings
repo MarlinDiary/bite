@@ -1989,12 +1989,12 @@
         }
       }
     },
-    "Nothing is sent at other times, and you can turn this off in Settings." : {
+    "Nothing else is sent, and you can turn this off in Settings." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "それ以外のときは何も送られません。設定でオフにすることもできます。"
+            "value" : "それ以外は何も送られません。設定でオフにすることもできます。"
           }
         },
         "ko" : {
@@ -2006,13 +2006,13 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "其他时候不会发送任何内容，你也可以在设置中关闭。"
+            "value" : "除此之外不会发送任何内容，你也可以在设置中关闭。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "其他時候不會傳送任何內容，你也可以在設定中關閉。"
+            "value" : "除此之外不會傳送任何內容，你也可以在設定中關閉。"
           }
         }
       }
@@ -2717,6 +2717,34 @@
         }
       }
     },
+    "Recording Paused" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "録音を一時停止中"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "녹음이 일시 정지됨"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "录音已暂停"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "錄音已暫停"
+          }
+        }
+      }
+    },
     "Recording Stopped" : {
       "localizations" : {
         "ja" : {
@@ -2909,6 +2937,34 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "要重置所有頁面嗎？"
+          }
+        }
+      }
+    },
+    "Resume Recording" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "録音を再開"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "녹음 재개"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "继续录音"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "繼續錄音"
           }
         }
       }
@@ -3641,6 +3697,34 @@
         }
       }
     },
+    "What you said is kept on this device, and written on the page once you're online again." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "話した内容はこのデバイスに保存され、オンラインに戻るとこのページに書き込まれます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "말한 내용은 이 기기에 보관되며, 다시 온라인 상태가 되면 이 페이지에 작성됩니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你说的话先存在这台设备上，联网后会写到这一页。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你說的話會先存在這部裝置上，連上網路後就會寫到這一頁。"
+          }
+        }
+      }
+    },
     "What's the to-do?" : {
       "localizations" : {
         "ja" : {
@@ -3833,6 +3917,34 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "黃色頁面"
+          }
+        }
+      }
+    },
+    "You're Offline" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "オフラインです"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "오프라인 상태"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有网络"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "沒有網路"
           }
         }
       }

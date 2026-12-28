@@ -270,9 +270,13 @@ final class PageWindows {
     /// a page sent or shared is named.
     private func updateTitle(of window: PageWindow) {
         guard let store, let scene = window.window?.windowScene, store.markdown.indices.contains(window.page) else { return }
-        let page = window.page
-        let title = PageGlance.title(of: store.markdown[page]) ?? DotPalette.colors[page].pageName
+        let title = title(of: window.page)
         if scene.title != title { scene.title = title }
+    }
+
+    /// What a page is called: its first words, or its dot's name.
+    func title(of page: Int) -> String {
+        store.flatMap { PageGlance.title(of: $0.markdown[page]) } ?? DotPalette.colors[page].pageName
     }
 
     private func updateTitles(showing dot: Int) {

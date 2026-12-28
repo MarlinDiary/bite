@@ -4,7 +4,8 @@ import WidgetKit
 
 /// Bite's widgets, a page, the pages turned in place, and the to-dos from every page, on the Home
 /// Screen, the Lock Screen or the Mac's desktop, and on the phone its control, for Control Center,
-/// the Lock Screen and the Action button. The Mac's Bite is in the menu bar already.
+/// the Lock Screen and the Action button, and its sign of recording, for the Dynamic Island and the
+/// Lock Screen. The Mac's Bite is in the menu bar already.
 @main
 struct BiteControlBundle: WidgetBundle {
     var body: some Widget {
@@ -13,6 +14,7 @@ struct BiteControlBundle: WidgetBundle {
         ToDosWidget()
         #if os(iOS)
         OpenBiteControl()
+        RecordingActivityWidget()
         #endif
     }
 }

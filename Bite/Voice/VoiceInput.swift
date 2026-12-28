@@ -6,7 +6,8 @@ import UIKit
 /// from the "…" menu, Record and Stop Recording, with no button of its own, the button's dots drawn
 /// out into bars that go with the voice while it records (see `RecordingWave`). It belongs to the
 /// page it started on, which it goes on writing to as other pages are looked at, and from any of
-/// which it can be stopped, but not started again meanwhile.
+/// which it can be stopped, but not started again meanwhile. It goes on out of Bite too, shown in
+/// the Dynamic Island and on the Lock Screen, and stopped from there (see `RecordingSign`).
 @MainActor @Observable
 final class VoiceInput {
     static let shared = VoiceInput()
@@ -49,6 +50,14 @@ final class VoiceInput {
     @ObservationIgnored private var capture: MicCapture?
     @ObservationIgnored private var session: SonioxSession?
     @ObservationIgnored private var interruptions: (any NSObjectProtocol)?
+    @ObservationIgnored private let sign = RecordingSign()
+    /// The recording, till its last words are on the page.
+    @ObservationIgnored private var listening: Task<Void, Never>?
+    /// Saves the pages and sends them up, set as Bite starts: what's said while Bite is out of
+    /// sight is saved as it's over, Bite maybe stopped any moment.
+    @ObservationIgnored var saver: (() -> Void)?
+    /// The time asked of the system for the last words, out of sight.
+    @ObservationIgnored private var lastWordsTime = UIBackgroundTaskIdentifier.invalid
     /// The relay's key for this recording: how long it may run of the device's hour.
     @ObservationIgnored private var key: VoiceRelay.Key?
     /// Seconds of audio recorded, and as many as were last noted for the relay.
@@ -74,6 +83,20 @@ final class VoiceInput {
     /// not sent to be tidied.
     func turnedOff() {
         if case .listening = phase { stop() }
+    }
+
+    /// Stopped from the Dynamic Island or the Lock Screen: returns once the last words are on the
+    /// page and saved.
+    func stopFromOutside() async {
+        if case .listening = phase { stop() }
+        await listening?.value
+        // A sign left by a recording Bite crashed in.
+        await sign.tidyUp()?.value
+    }
+
+    /// Bite is in front: a word left on the Lock Screen, that a recording stopped, has been seen.
+    func cameToFront() {
+        sign.tidyUp()
     }
 
     /// Voice input just allowed: the key the relay knows Bite by is attested now, so the first
@@ -149,16 +172,18 @@ final class VoiceInput {
             }
         }
         editor.beginDictation()
-        phase = .listening(page: page, since: .now)
+        let now = Date.now
+        phase = .listening(page: page, since: now)
+        sign.begin(page: page, name: PageWindows.shared.title(of: page), start: now)
         // A call or Siri taking the microphone stops it, as a tap would.
         interruptions = NotificationCenter.default.addObserver(
             forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
             let began = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init) == .began
             MainActor.assumeIsolated {
-                if began { self?.stop() }
+                if began { self?.stop(.interrupted) }
             }
         }
-        Task { await listen(to: session, with: relay) }
+        listening = Task { await listen(to: session, with: relay) }
     }
 
     /// The microphone wouldn't start for `capture`'s recording: it's over there and then, saying
@@ -167,15 +192,15 @@ final class VoiceInput {
         guard capture === self.capture, case .listening(let page, _) = phase else { return }
         microphoneFailure = message
         phase = .finishing(page: page)
-        stopRecording()
+        stopRecording(.stopped)
         session?.cancel()
     }
 
     /// Stops listening: the last words come, and then what was said is tidied.
-    private func stop() {
+    private func stop(_ end: RecordingSign.End = .stopped) {
         guard case .listening(let page, _) = phase else { return }
         phase = .finishing(page: page)
-        stopRecording()
+        stopRecording(end)
         session?.finish()
         let session = session
         Task {
@@ -184,7 +209,14 @@ final class VoiceInput {
         }
     }
 
-    private func stopRecording() {
+    private func stopRecording(_ end: RecordingSign.End) {
+        // Out of sight, the system stops Bite soon after the microphone: time for the last words.
+        if lastWordsTime == .invalid {
+            lastWordsTime = UIApplication.shared.beginBackgroundTask(withName: "Last words") { [weak self] in
+                MainActor.assumeIsolated { self?.endLastWordsTime() }
+            }
+        }
+        sign.end(end)
         let capture = capture
         self.capture = nil
         heard = []
@@ -195,6 +227,12 @@ final class VoiceInput {
             capture?.stop()
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
+    }
+
+    private func endLastWordsTime() {
+        guard lastWordsTime != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(lastWordsTime)
+        lastWordsTime = .invalid
     }
 
     private func listen(to session: SonioxSession, with relay: VoiceRelay) async {
@@ -229,7 +267,7 @@ final class VoiceInput {
         // Cut short while listening, what was heard is tidied as when stopped.
         if case .listening(let page, _) = phase {
             phase = .finishing(page: page)
-            stopRecording()
+            stopRecording(.cutShort)
         }
         // How long it ran, for the relay to count against the device's hour.
         if let session = key?.session {
@@ -240,6 +278,8 @@ final class VoiceInput {
         await tidy(with: relay)
         self.session = nil
         phase = .idle
+        if UIApplication.shared.applicationState != .active { saver?() }
+        endLastWordsTime()
         if let renewal, let window {
             VoiceAllowance.renewal = renewal
             showUsedUp(till: renewal, in: window)
@@ -265,7 +305,7 @@ final class VoiceInput {
         guard case .listening = phase, let key, recorded >= Double(key.seconds) - 1 else { return }
         let renewal = key.renewal ?? .now.addingTimeInterval(24 * 60 * 60)
         VoiceAllowance.renewal = renewal
-        stop()
+        stop(.cutShort)
         if let window { showUsedUp(till: renewal, in: window) }
     }
 

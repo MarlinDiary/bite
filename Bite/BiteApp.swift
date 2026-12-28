@@ -32,6 +32,12 @@ struct BiteApp: App {
         if SpotlightIndex.runsHere { spotlight.start() }
         // Takes in to-dos ticked in widgets since Bite last ran, too.
         _widgets = State(initialValue: WidgetShelf(store: store))
+        // Recording goes on out of sight, and is stopped from there (see `RecordingSign`).
+        VoiceInput.shared.saver = {
+            store.saveNow()
+            PageIntents.sendIfOffScreen()
+        }
+        RecordingStop.stopper = { await VoiceInput.shared.stopFromOutside() }
     }
 
     var body: some Scene {
@@ -55,6 +61,7 @@ struct BiteApp: App {
                 ScreenChoices.apply()
                 // To-dos ticked in a widget while Bite was away.
                 widgets.update()
+                VoiceInput.shared.cameToFront()
             }
             if phase == .background {
                 sync.sendBeforeLeaving()
@@ -99,6 +106,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     /// useful.
     func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any]) async -> UIBackgroundFetchResult {
         await PageSync.shared?.pushArrived() == true ? .newData : .noData
+    }
+
+    /// Closed from the app switcher while it records out of sight.
+    func applicationWillTerminate(_ application: UIApplication) {
+        if VoiceInput.shared.isRecording { RecordingSign.takeDownNow() }
     }
 
     /// Upright only, when Settings says so (see `ScreenChoices`).

@@ -223,6 +223,7 @@
 				OpenBiteIntent.swift,
 				PageGlanceView.swift,
 				PageLook.swift,
+				RecordingActivity.swift,
 				SystemColors.swift,
 				ToDoTicks.swift,
 			);

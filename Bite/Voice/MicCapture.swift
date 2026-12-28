@@ -35,6 +35,21 @@ nonisolated final class MicCapture: @unchecked Sendable {
         return URL(fileURLWithPath: arguments[index + 1])
     }()
     private var playback: Task<Void, Never>?
+    private var silence: AVAudioPlayer?
+
+    /// A microphone being recorded keeps Bite running out of sight; with none, silence played does.
+    private func playSilence() throws {
+        let format = AVAudioFormat(standardFormatWithSampleRate: 16000, channels: 1)!
+        let url = FileManager.default.temporaryDirectory.appending(path: "silence.caf")
+        let nothing = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 16000)!
+        nothing.frameLength = nothing.frameCapacity
+        try AVAudioFile(forWriting: url, settings: format.settings).write(from: nothing)
+        try AVAudioSession.sharedInstance().setCategory(.playback, options: .mixWithOthers)
+        try AVAudioSession.sharedInstance().setActive(true)
+        silence = try AVAudioPlayer(contentsOf: url)
+        silence?.numberOfLoops = -1
+        silence?.play()
+    }
     #endif
 
     /// Starts recording, the audio session active for it. On `queue`.
@@ -43,6 +58,7 @@ nonisolated final class MicCapture: @unchecked Sendable {
         if let file = Self.file {
             let samples = try Data(contentsOf: file)
             let onAudio = onAudio
+            try playSilence()
             playback = Task.detached {
                 // A tenth of a second at a time, as the microphone's are handed on, and then
                 // silence, as a microphone goes on recording.
@@ -73,6 +89,7 @@ nonisolated final class MicCapture: @unchecked Sendable {
     func stop() {
         #if DEBUG
         playback?.cancel()
+        silence?.stop()
         #endif
         if let configurationObserver { NotificationCenter.default.removeObserver(configurationObserver) }
         configurationObserver = nil

@@ -43,6 +43,27 @@ final class PageWindow {
         return pager.controllers[page]
     }
 
+    // MARK: The "…" menu, from a link
+
+    /// Opens the "…" button's menu, as a tap on it does, for a link that leads to Record (see
+    /// `RecordLink`). It stays closed with something over the pages, as a sheet, and with the
+    /// button out of sight, as it is while typing on a phone on its side.
+    func openMenu() {
+        guard let window, window.rootViewController?.presentedViewController == nil else { return }
+        menuButton(in: window)?.performPrimaryAction()
+    }
+
+    /// The "…" button, if it shows in `view`: the system makes it a control of UIKit's, on a phone
+    /// as on an iPad, the only one with a menu but those on the pages, as the format bar's.
+    private func menuButton(in view: UIView) -> UIControl? {
+        if view === pager?.container || view.isHidden || view.alpha == 0 { return nil }
+        if let control = view as? UIControl, control.showsMenuAsPrimaryAction { return control }
+        for subview in view.subviews {
+            if let button = menuButton(in: subview) { return button }
+        }
+        return nil
+    }
+
     // MARK: Find, from the menu bar
 
     /// Finds on the page on screen, typed in or not, in the system's find bar, as Notes does.

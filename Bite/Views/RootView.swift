@@ -22,6 +22,8 @@ private struct WindowPages: View {
     @Environment(\.scenePhase) private var scenePhase
     /// Bite's welcome, the first time it opens (see `Welcome`).
     @State private var showsWelcome = false
+    /// A link that leads to Record was opened, and its menu's yet to come up (see `leadToRecord`).
+    @State private var isLedToRecord = false
 
     init(savedPage: Binding<Int>, firstPage: Int) {
         _savedPage = savedPage
@@ -38,6 +40,7 @@ private struct WindowPages: View {
             }
             .onChange(of: scenePhase) { _, phase in
                 if phase != .active { store.saveNow() }
+                leadToRecord()
             }
             // A Spotlight result, opened here: Bite launched by it opened it already, before its
             // first frame (see `SceneDelegate`).
@@ -46,17 +49,22 @@ private struct WindowPages: View {
                 PageWindows.shared.makeCurrent(window)
                 SpotlightIndex.open(activity, in: store)
             }
-            // A widget, tapped, opens the page it shows, here.
+            // A widget, tapped, opens the page it shows, here. Bite's event on the App Store leads
+            // to Record.
             .onOpenURL { link in
                 PageWindows.shared.makeCurrent(window)
                 if let page = PageTurns.page(openedBy: link) { store.open(dot: page) }
+                if RecordLink.isOne(link) {
+                    isLedToRecord = true
+                    leadToRecord()
+                }
             }
             // Opened in a window already open, rather than a new one.
             .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
             // Settings and Statistics, from the "…" button, wherever it stands.
             .modifier(DotMenuSheets(window: window))
             .background(HingeReader())
-            .sheet(isPresented: $showsWelcome) {
+            .sheet(isPresented: $showsWelcome, onDismiss: { leadToRecord(after: .zero) }) {
                 WelcomeSheet()
             }
             .onAppear {
@@ -99,5 +107,23 @@ private struct WindowPages: View {
                 }
             }
             #endif
+    }
+
+    /// Opens the "…" menu, Record at its top, if a link led here for that (see `RecordLink`): once
+    /// Bite's in front, and its welcome gone, the first time. Not without Record to tap there.
+    /// Bite, still sliding in as it's in front, comes to rest first, so the menu's seen to open
+    /// out of its button.
+    private func leadToRecord(after moment: Duration = .seconds(0.5)) {
+        guard isLedToRecord, !showsWelcome, isInFront else { return }
+        isLedToRecord = false
+        Task {
+            try? await Task.sleep(for: moment)
+            let voice = VoiceInput.shared
+            if isInFront, voice.isAvailable, voice.phase == .idle { window.openMenu() }
+        }
+    }
+
+    private var isInFront: Bool {
+        window.window?.windowScene?.activationState == .foregroundActive
     }
 }

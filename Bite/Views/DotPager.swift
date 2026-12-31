@@ -1058,10 +1058,12 @@ extension DotPagerCoordinator {
     func connect(to store: DotStore, in window: PageWindow) {
         for controller in controllers {
             let dot = controller.dot
-            controller.onChange = { [weak self] markdown in
-                let changed = store.markdown[dot] != markdown
+            controller.onChange = { [weak self, weak window] markdown in
+                let before = store.markdown[dot]
                 store.update(dot: dot, markdown: markdown)
-                if changed, let self { PageWindows.shared.pageChanged(dot, in: self) }
+                guard before != markdown, let self else { return }
+                PageWindows.shared.pageChanged(dot, in: self)
+                if let window { RatingRequest.shared?.pageChanged(from: before, to: markdown, in: window) }
             }
             controller.onEmptyChange = { isEmpty in
                 store.update(dot: dot, isEmpty: isEmpty)
